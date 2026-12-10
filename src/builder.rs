@@ -113,7 +113,7 @@ impl TableBuilder {
     /// Sets the spacing between columns.
     #[must_use]
     pub fn spacing(mut self, spacing: usize) -> Self {
-        self.table.spacing(spacing);
+        self.table.set_spacing(spacing);
         self
     }
 

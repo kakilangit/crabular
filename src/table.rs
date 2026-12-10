@@ -386,7 +386,8 @@ impl Table {
         self.invalidate_cache();
     }
 
-    pub fn spacing(&mut self, spacing: usize) {
+    /// Sets the number of blank characters between columns.
+    pub fn set_spacing(&mut self, spacing: usize) {
         self.column_spacing = spacing;
         self.invalidate_cache();
     }
@@ -481,6 +482,9 @@ impl Table {
         self
     }
 
+    /// Truncates every cell added **after** this call to `limit`
+    /// characters (with a `...` suffix); rows already added keep their full
+    /// content. Call this before adding rows.
     #[must_use]
     pub fn truncate(mut self, limit: usize) -> Self {
         self.truncate = Some(limit);
@@ -522,11 +526,10 @@ impl Table {
         write!(stdout, "{}", self.render())
     }
 
-    /// Renders the table into a provided byte buffer, reusing the allocation.
-    ///
-    /// This method allows for zero-allocation rendering when the buffer is reused
-    /// across multiple renders, making it ideal for repeated rendering scenarios
-    /// like pagination or filtering UI.
+    /// Renders the table into a provided byte buffer, reusing its capacity
+    /// across calls. The table is rendered to an intermediate string first,
+    /// so per-call allocations still happen — reusing the buffer avoids
+    /// re-growing the output buffer, it is not zero-allocation.
     ///
     /// # Arguments
     /// * `buf` - A buffer to render into. Will be cleared and reused.
@@ -2164,7 +2167,7 @@ mod tests {
         "set_constraint",
         "set_headers",
         "set_padding",
-        "spacing",
+        "set_spacing",
     ];
     // Width-neutral mutators with the reason each is safe.
     const WIDTH_NEUTRAL: &[(&str, &str)] = &[
@@ -2350,7 +2353,7 @@ mod tests {
                 "set_padding",
                 Box::new(|t: &mut Table| t.set_padding(Padding::uniform(4))),
             ),
-            ("spacing", Box::new(|t: &mut Table| t.spacing(6))),
+            ("set_spacing", Box::new(|t: &mut Table| t.set_spacing(6))),
             (
                 "constrain",
                 Box::new(|t: &mut Table| t.constrain(WidthConstraint::Fixed(4))),
