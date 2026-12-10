@@ -18,10 +18,10 @@ import init, { JsTable } from 'crabular';
 await init();
 
 const table = new JsTable();
-table.style('modern');
-table.header(['Name', 'Age']);
-table.row(['Alice', '30']);
-table.row(['Bob', '25']);
+table.setStyle('modern');
+table.setHeader(['Name', 'Age']);
+table.addRow(['Alice', '30']);
+table.addRow(['Bob', '25']);
 console.log(table.render());
 // Output:
 // ┌───────┬─────┐
@@ -46,17 +46,17 @@ console.log(table.render());
 
 ```javascript
 const table = new JsTable();
-table.style('modern');           // Set style
-table.header(['A', 'B']);        // Add headers
-table.row(['1', '2']);           // Add row
-table.rows([['3', '4']]);        // Add multiple rows
-table.align(1, 'right');         // Align column (left/center/right)
-table.valign('middle');          // Vertical align (top/middle/bottom)
-table.padding(1, 1);             // Cell padding
-table.spacing(1);                // Column spacing
+table.setStyle('modern');        // Set style (throws on unknown style)
+table.setHeader(['A', 'B']);     // Set headers
+table.addRow(['1', '2']);        // Add row
+table.addRows([['3', '4']]);     // Add multiple rows
+table.setAlign(1, 'right');      // Align column (throws when out of range)
+table.setValign('middle');       // Vertical align (top/middle/bottom)
+table.setPadding(1, 1);          // Cell padding (bounded)
+table.setSpacing(1);             // Column spacing (bounded)
 
-const output = table.render();   // Render to string
-const built = table.build();     // Get JsTableObject
+const output = table.render();   // Render to string (non-destructive)
+const built = table.build();     // Get JsTableObject (builder stays usable)
 ```
 
 ### JsTableObject (Built)
