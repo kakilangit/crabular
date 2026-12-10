@@ -3,3 +3,22 @@
 allow-unwrap-in-tests = true
 allow-panic-in-tests = true
 allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+too-many-lines-threshold = 70
+too-many-arguments-threshold = 5
+max-fn-params-bools = 1
+max-struct-bools = 2
+
+disallowed-macros = [
+    { path = "std::assert", reason = "no panic in working code: return an invariant error" },
+    { path = "std::assert_eq", reason = "no panic in working code" },
+    { path = "std::assert_ne", reason = "no panic in working code" },
+    { path = "std::debug_assert", reason = "no panic in working code" },
+    { path = "std::debug_assert_eq", reason = "no panic in working code" },
+    { path = "std::debug_assert_ne", reason = "no panic in working code" },
+]
+disallowed-methods = [
+    { path = "std::sync::mpsc::channel", reason = "unbounded: use sync_channel with a limit" },
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "unbounded: use channel(N)" },
+]

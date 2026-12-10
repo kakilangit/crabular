@@ -4,6 +4,13 @@ RUST_VERSION := $(shell grep 'rust-version = ' Cargo.toml | head -1 | sed 's/.*r
 # rustfmt.toml and in the CI workflow. Bump all three together.
 RUSTFMT_TOOLCHAIN := nightly-2026-12-04
 
+.DEFAULT_GOAL := help
+
+.PHONY: help
+help: ## Show available targets
+	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) \
+		| awk 'BEGIN {FS = ":"}; {desc = $$0; sub(/^.*## /, "", desc); printf "  %-14s %s\n", $$1, desc}'
+
 .PHONY: install-rust
 install-rust: ## Install Rust toolchain with required components
 	rustup toolchain install $(RUST_VERSION)
@@ -46,8 +53,21 @@ examples: ## Run examples
 	@echo "Running crabular-cli with JSONL..."
 	cargo +$(RUST_VERSION) run -p crabular-cli --release -- -i examples/data.jsonl --format jsonl
 
+.PHONY: audit
+audit: ## Run supply-chain checks: cargo-deny and a secret-pattern scan
+	cargo deny check advisories bans licenses sources
+	@out=$$(git grep -nIE '(AKIA[0-9A-Z]{16}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]{36}|xox[baprs]-)' -- . ':!Cargo.lock'); \
+		status=$$?; \
+		if [ $$status -eq 0 ]; then \
+			echo "SECRET-LIKE PATTERN FOUND:"; echo "$$out"; exit 1; \
+		elif [ $$status -eq 1 ]; then \
+			echo "secret scan: clean"; \
+		else \
+			echo "secret scan: git grep failed (exit $$status)"; exit 1; \
+		fi
+
 .PHONY: ci
-ci: fmt-check clippy test test-doc examples ## Run all CI checks
+ci: fmt-check clippy audit test test-doc examples ## Run all CI checks
 
 .PHONY: clean
 clean: ## Clean build artifacts

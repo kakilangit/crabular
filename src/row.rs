@@ -138,6 +138,10 @@ impl<S: AsRef<str>, const N: usize> From<&[S; N]> for Row {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "tests assert; working code returns errors"
+)]
 mod tests {
     use crate::{Alignment, Cell, Row};
 

@@ -48,6 +48,10 @@ impl core::fmt::Display for Cell {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "tests assert; working code returns errors"
+)]
 mod tests {
     use crate::{Alignment, Cell};
 

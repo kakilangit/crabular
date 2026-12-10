@@ -1,0 +1,23 @@
+# Supply-chain gate: advisories, licences, bans, sources.
+# Runs via `make audit`; CI runs it on every PR, and `make ci` runs it before a release.
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+]
+
+[bans]
+multiple-versions = "warn"
+deny = [
+    # House rule: jiff is the time crate; chrono never enters the tree.
+    { name = "chrono", reason = "use jiff for time" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

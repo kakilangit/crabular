@@ -113,32 +113,23 @@ impl Table {
     /// This method pre-parses numeric values before sorting for better performance
     /// on large tables.
     pub fn sort_num(&mut self, column: usize) {
-        // Pre-parse numeric values to avoid repeated parsing during sort
-        let parsed: Vec<f64> = self
+        // Sort (key, row) pairs instead of indices: no indexing, and
+        // `total_cmp` provides the total order `sort_by` requires even
+        // for NaN content.
+        let mut keyed: Vec<(f64, Row)> = self
             .rows
-            .iter()
+            .drain(..)
             .map(|row| {
-                row.cells()
+                let key = row
+                    .cells()
                     .get(column)
                     .and_then(|c| c.content().parse().ok())
-                    .unwrap_or(0.0)
+                    .unwrap_or(0.0);
+                (key, row)
             })
             .collect();
-
-        // Create indices and sort by parsed values
-        let mut indices: Vec<usize> = (0..self.rows.len()).collect();
-        indices.sort_by(|&a, &b| {
-            parsed[a]
-                .partial_cmp(&parsed[b])
-                .unwrap_or(core::cmp::Ordering::Equal)
-        });
-
-        // Reorder rows using the sorted indices
-        let mut sorted_rows = Vec::with_capacity(self.rows.len());
-        for idx in indices {
-            sorted_rows.push(core::mem::take(&mut self.rows[idx]));
-        }
-        self.rows = sorted_rows;
+        keyed.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
+        self.rows = keyed.into_iter().map(|(_, row)| row).collect();
     }
 
     /// Sorts the rows by the specified column in descending order, treating content as numbers.
@@ -147,32 +138,21 @@ impl Table {
     /// This method pre-parses numeric values before sorting for better performance
     /// on large tables.
     pub fn sort_num_desc(&mut self, column: usize) {
-        // Pre-parse numeric values to avoid repeated parsing during sort
-        let parsed: Vec<f64> = self
+        // Descending twin of `sort_num`; see it for the invariants.
+        let mut keyed: Vec<(f64, Row)> = self
             .rows
-            .iter()
+            .drain(..)
             .map(|row| {
-                row.cells()
+                let key = row
+                    .cells()
                     .get(column)
                     .and_then(|c| c.content().parse().ok())
-                    .unwrap_or(0.0)
+                    .unwrap_or(0.0);
+                (key, row)
             })
             .collect();
-
-        // Create indices and sort by parsed values (descending)
-        let mut indices: Vec<usize> = (0..self.rows.len()).collect();
-        indices.sort_by(|&a, &b| {
-            parsed[b]
-                .partial_cmp(&parsed[a])
-                .unwrap_or(core::cmp::Ordering::Equal)
-        });
-
-        // Reorder rows using the sorted indices
-        let mut sorted_rows = Vec::with_capacity(self.rows.len());
-        for idx in indices {
-            sorted_rows.push(core::mem::take(&mut self.rows[idx]));
-        }
-        self.rows = sorted_rows;
+        keyed.sort_by(|(a, ..), (b, ..)| b.total_cmp(a));
+        self.rows = keyed.into_iter().map(|(_, row)| row).collect();
     }
 
     /// Sorts the rows using a custom comparison function.
@@ -353,7 +333,9 @@ impl Table {
         if column >= self.column_alignments.len() {
             self.column_alignments.resize(column + 1, Alignment::Left);
         }
-        self.column_alignments[column] = alignment;
+        if let Some(slot) = self.column_alignments.get_mut(column) {
+            *slot = alignment;
+        }
     }
 
     pub fn valign(&mut self, alignment: VerticalAlignment) {
@@ -368,7 +350,9 @@ impl Table {
         if column >= self.constraints.len() {
             self.constraints.resize(column + 1, WidthConstraint::Auto);
         }
-        self.constraints[column] = constraint;
+        if let Some(slot) = self.constraints.get_mut(column) {
+            *slot = constraint;
+        }
     }
 
     #[must_use]
@@ -546,6 +530,10 @@ impl Table {
                 result.push_str(content);
             }
             Alignment::Center => {
+                #[expect(
+                    clippy::integer_division,
+                    reason = "centering: floor the left padding, the remainder goes right"
+                )]
                 let left = padding / 2;
                 let right = padding - left;
                 for _ in 0..left {
@@ -630,30 +618,29 @@ impl Table {
         }
     }
 
+    /// Records one cell's content width: grows `widths` to hold index
+    /// `idx` (new slots start at 0) and keeps the maximum seen.
+    fn record_cell_width(widths: &mut Vec<usize>, idx: usize, width: usize) {
+        if widths.len() <= idx {
+            widths.resize(idx + 1, 0);
+        }
+        if let Some(current) = widths.get_mut(idx) {
+            *current = (*current).max(width);
+        }
+    }
+
     fn calculate_column_widths(&self) -> Vec<usize> {
         let mut max_widths: Vec<usize> = Vec::new();
 
         if let Some(headers) = self.headers() {
             for (idx, cell) in headers.cells().iter().enumerate() {
-                let width = cell.content().chars().count();
-                if max_widths.len() < idx + 1 {
-                    max_widths.resize(idx + 1, 0);
-                }
-                if width > max_widths[idx] {
-                    max_widths[idx] = width;
-                }
+                Self::record_cell_width(&mut max_widths, idx, cell.content().chars().count());
             }
         }
 
         for row in &self.rows {
             for (idx, cell) in row.cells().iter().enumerate() {
-                let width = cell.content().chars().count();
-                if max_widths.len() < idx + 1 {
-                    max_widths.resize(idx + 1, 0);
-                }
-                if width > max_widths[idx] {
-                    max_widths[idx] = width;
-                }
+                Self::record_cell_width(&mut max_widths, idx, cell.content().chars().count());
             }
         }
 
@@ -664,28 +651,29 @@ impl Table {
 
     fn apply_width_constraints(&self, widths: &mut [usize]) {
         for (i, constraint) in self.constraints.iter().enumerate() {
-            if i < widths.len() {
-                match constraint {
-                    WidthConstraint::Fixed(w) => {
-                        widths[i] = *w;
-                    }
-                    WidthConstraint::Min(m) => {
-                        if widths[i] < *m {
-                            widths[i] = *m;
-                        }
-                    }
-                    WidthConstraint::Max(m) => {
-                        if widths[i] > *m {
-                            widths[i] = *m;
-                        }
-                    }
-                    WidthConstraint::Wrap(w) => {
-                        if widths[i] > *w {
-                            widths[i] = *w;
-                        }
-                    }
-                    WidthConstraint::Auto | WidthConstraint::Proportional(_) => {}
+            let Some(width) = widths.get_mut(i) else {
+                continue;
+            };
+            match constraint {
+                WidthConstraint::Fixed(w) => {
+                    *width = *w;
                 }
+                WidthConstraint::Min(m) => {
+                    if *width < *m {
+                        *width = *m;
+                    }
+                }
+                WidthConstraint::Max(m) => {
+                    if *width > *m {
+                        *width = *m;
+                    }
+                }
+                WidthConstraint::Wrap(w) => {
+                    if *width > *w {
+                        *width = *w;
+                    }
+                }
+                WidthConstraint::Auto | WidthConstraint::Proportional(_) => {}
             }
         }
     }
@@ -716,11 +704,16 @@ impl Table {
 
         let proportional_width = available_width;
         for (i, constraint) in self.constraints.iter().enumerate() {
-            if i < widths.len()
-                && let WidthConstraint::Proportional(percentage) = constraint
-            {
-                let calculated_width = (proportional_width * *percentage as usize) / 100;
-                widths[i] = widths[i].max(calculated_width);
+            let Some(width) = widths.get_mut(i) else {
+                continue;
+            };
+            if let WidthConstraint::Proportional(percentage) = constraint {
+                #[expect(
+                    clippy::integer_division,
+                    reason = "floor rounding intended: a column gets its exact percentage share"
+                )]
+                let calculated_width = (proportional_width * usize::from(*percentage)) / 100;
+                *width = (*width).max(calculated_width);
             }
         }
     }
@@ -773,6 +766,10 @@ impl Table {
     }
 
     /// Internal method that renders the table with pre-calculated column widths.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single rendering pass over rows with precomputed widths; the split lands with the render-cache rework"
+    )]
     fn render_with_widths(&self, column_widths: &[usize]) -> String {
         let borders = self.style.border_chars();
         let skip_outer_borders = matches!(
@@ -894,18 +891,22 @@ impl Table {
     /// Index 0 and `num_columns` are always true (left and right table edges).
     fn get_row_boundaries(row: &Row, num_columns: usize) -> Vec<bool> {
         let mut boundaries = vec![false; num_columns + 1];
-        boundaries[0] = true;
-        boundaries[num_columns] = true;
+        if let Some(first) = boundaries.first_mut() {
+            *first = true;
+        }
+        if let Some(last) = boundaries.last_mut() {
+            *last = true;
+        }
 
         let mut col_idx = 0;
         for cell in row.cells() {
-            if col_idx <= num_columns {
-                boundaries[col_idx] = true;
+            if let Some(boundary) = boundaries.get_mut(col_idx) {
+                *boundary = true;
             }
             col_idx += cell.span().max(1);
         }
-        if col_idx <= num_columns {
-            boundaries[col_idx] = true;
+        if let Some(boundary) = boundaries.get_mut(col_idx) {
+            *boundary = true;
         }
 
         boundaries
@@ -943,17 +944,10 @@ impl Table {
         let mut cell_spans: Vec<usize> = Vec::with_capacity(row.len());
         let mut max_lines = 1;
 
-        // Build a set of column boundaries for this row
-        // A boundary exists at column index `i` if a cell starts there
-        let mut boundaries = vec![false; num_columns + 1];
-        boundaries[0] = true; // Left edge always has boundary
-        boundaries[num_columns] = true; // Right edge always has boundary
-
         let mut col_idx = 0;
         for cell in row.cells() {
             let span = cell.span().max(1);
             cell_spans.push(span);
-            boundaries[col_idx] = true; // Cell starts here
 
             // Calculate combined width for spanned cells
             let combined_width = self.calculate_span_width(col_idx, span, column_widths);
@@ -971,10 +965,6 @@ impl Table {
             wrapped_cells.push(lines);
 
             col_idx += span;
-        }
-        // Mark boundary at end of last cell
-        if col_idx <= num_columns {
-            boundaries[col_idx] = true;
         }
 
         // Apply vertical alignment by calculating offset for each cell
@@ -1051,8 +1041,8 @@ impl Table {
         let mut total_width = 0;
         for i in 0..span {
             let col = start_col + i;
-            if col < column_widths.len() {
-                total_width += column_widths[col];
+            if let Some(width) = column_widths.get(col) {
+                total_width += *width;
                 // Add padding and spacing for intermediate columns
                 if i < span - 1 {
                     total_width += self.padding.left + self.padding.right + self.column_spacing + 1;
@@ -1081,6 +1071,10 @@ impl Table {
                 result.extend(core::iter::repeat_n(String::new(), padding_needed));
             }
             VerticalAlignment::Middle => {
+                #[expect(
+                    clippy::integer_division,
+                    reason = "centering: floor the top padding, the remainder goes bottom"
+                )]
                 let top_padding = padding_needed / 2;
                 let bottom_padding = padding_needed - top_padding;
                 result.extend(core::iter::repeat_n(String::new(), top_padding));
@@ -1110,7 +1104,10 @@ impl Table {
     /// - T-down (┬) when only row below has boundary
     /// - T-up (┴) when only row above has boundary
     /// - Horizontal (─) when neither has boundary
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pure border geometry handoff within the renderer; bundling the characters into a struct obscures the call sites"
+    )]
     fn render_horizontal_border_with_spans(
         column_widths: &[usize],
         padding: Padding,
@@ -1262,6 +1259,10 @@ impl Default for Table {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "tests assert; working code returns errors"
+)]
 mod tests {
     use crate::{Alignment, Table, TableStyle, VerticalAlignment};
 
@@ -1408,6 +1409,47 @@ mod tests {
         table.sort_num_desc(0);
         assert_eq!(table.rows()[0].cells()[0].content(), "100");
         assert_eq!(table.rows()[1].cells()[0].content(), "25");
+    }
+
+    // Goal: NaN content sorts deterministically (last, ascending) instead of
+    // feeding `sort_by` a comparator without a total order, which std panics on.
+    #[test]
+    fn sort_num_places_nan_last() {
+        let mut table = Table::new();
+        table.add_row(["3"]);
+        table.add_row(["NaN"]);
+        table.add_row(["1"]);
+        table.sort_num(0);
+        assert_eq!(table.rows()[0].cells()[0].content(), "1");
+        assert_eq!(table.rows()[1].cells()[0].content(), "3");
+        assert_eq!(table.rows()[2].cells()[0].content(), "NaN");
+    }
+
+    // Goal: cells that cannot parse, and rows missing the sort column, key
+    // at 0.0 as documented — they sort before real numbers, stably.
+    #[test]
+    fn sort_num_keys_unparseable_and_missing_at_zero() {
+        let mut table = Table::new();
+        table.add_row(["1", "5"]);
+        table.add_row(["9"]);
+        table.add_row(["2", "abc"]);
+        table.sort_num(1);
+        assert_eq!(table.rows()[0].cells()[0].content(), "9"); // missing column
+        assert_eq!(table.rows()[1].cells()[0].content(), "2"); // unparseable
+        assert_eq!(table.rows()[2].cells()[0].content(), "1"); // 5.0
+    }
+
+    // Goal: sort is stable — equal keys keep their insertion order.
+    #[test]
+    fn sort_num_is_stable_for_equal_keys() {
+        let mut table = Table::new();
+        table.add_row(["2", "first"]);
+        table.add_row(["0", "zero"]);
+        table.add_row(["2", "second"]);
+        table.sort_num(0);
+        assert_eq!(table.rows()[0].cells()[1].content(), "zero");
+        assert_eq!(table.rows()[1].cells()[1].content(), "first");
+        assert_eq!(table.rows()[2].cells()[1].content(), "second");
     }
 
     #[test]
@@ -1717,7 +1759,7 @@ mod tests {
     fn recalculate_widths_forces_recalculation() {
         let mut table = Table::new().header(["A"]).row(["1"]);
 
-        let _ = table.render_cached();
+        let _cached = table.render_cached();
 
         table.recalculate_widths();
         let result = table.render_cached();
