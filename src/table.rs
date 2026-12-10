@@ -1826,6 +1826,99 @@ mod tests {
         assert!(rendered.contains("two"));
     }
 
+    // Mutators covered by the render_cached_matches_render_after_* tests.
+    const CACHE_ACCOUNTED: &[&str] = &[
+        "add_column",
+        "add_row",
+        "constrain",
+        "filter",
+        "filter_col",
+        "filter_eq",
+        "filter_has",
+        "insert_column",
+        "insert_row",
+        "recalculate_widths",
+        "remove_column",
+        "remove_row",
+        "set_constraint",
+        "set_headers",
+        "set_padding",
+        "spacing",
+    ];
+    // Width-neutral mutators with the reason each is safe.
+    const WIDTH_NEUTRAL: &[(&str, &str)] = &[
+        (
+            "sort",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        (
+            "sort_by",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        (
+            "sort_desc",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        (
+            "sort_num",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        (
+            "sort_num_desc",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        ("set_style", "changes borders only; widths unchanged"),
+        ("align", "lays content inside existing widths"),
+        ("valign", "pads lines vertically; widths unchanged"),
+    ];
+
+    // Goal: the stale-width invariant is checked, not remembered. Every
+    // `pub fn ...(&mut self` on Table must be either covered by the two
+    // render_cached_matches_render_after_* tests (which call
+    // invalidate_cache) or listed width-neutral with the reason it is safe.
+    #[test]
+    fn every_table_mutator_is_cache_accounted_for() {
+        let source = include_str!("table.rs");
+        let mut parsed: Vec<&str> = source
+            .lines()
+            .filter_map(|line| {
+                let rest = line.trim().strip_prefix("pub fn ")?;
+                if !rest.contains("(&mut self") {
+                    return None;
+                }
+                let name = rest.split('(').next()?;
+                let name = name.split('<').next()?;
+                Some(name.trim())
+            })
+            .collect();
+        parsed.sort_unstable();
+        parsed.dedup();
+
+        for name in &parsed {
+            let accounted = CACHE_ACCOUNTED.contains(name);
+            let neutral = WIDTH_NEUTRAL.iter().any(|(n, _)| n == name);
+            assert!(
+                accounted || neutral,
+                "mutator `{name}` is not cache-accounted: call \
+                 invalidate_cache(), add it to the render_cached tests, or \
+                 record why it is width-neutral"
+            );
+        }
+        // Reverse direction: the lists stay honest about what exists.
+        for name in CACHE_ACCOUNTED {
+            assert!(
+                parsed.contains(name),
+                "CACHE_ACCOUNTED lists `{name}`, which is no longer a Table mutator"
+            );
+        }
+        for (name, _) in WIDTH_NEUTRAL {
+            assert!(
+                parsed.contains(name),
+                "WIDTH_NEUTRAL lists `{name}`, which is no longer a Table mutator"
+            );
+        }
+    }
+
     // Table mutators that change render output must keep the width cache
     // fresh. Each test enumerates half of them; a new mutator belongs in one
     // of the two lists plus an invalidate_cache() call.
