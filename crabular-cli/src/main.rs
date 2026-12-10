@@ -409,7 +409,7 @@ fn main() -> io::Result<()> {
     // exit code reports the dropped ones.
     if data.bad_lines > 0 {
         eprintln!(
-            "error: {} JSONL line(s) could not be parsed and were skipped",
+            "error: {0} input item(s) could not be rendered and were skipped",
             data.bad_lines
         );
         std::process::exit(2);

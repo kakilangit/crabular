@@ -438,8 +438,9 @@ crabular-cli -s markdown -i data.csv
 ## Failure behavior
 
 Invalid JSON fails with the parser's position and exit code 2 — no table is
-rendered. Unparsable or non-object JSONL lines are warned about on stderr,
-skipped, and reported with exit code 2 after the good lines are rendered.
+rendered. Unparsable or non-object JSONL lines and non-object items inside a JSON
+array are warned about on stderr, skipped, and reported with exit code 2
+after the good lines are rendered.
 Control characters and newlines inside cells are escaped or stripped so the
 rendered table stays intact.
 
