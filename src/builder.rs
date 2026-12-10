@@ -22,7 +22,7 @@ use crate::vertical_alignment::VerticalAlignment;
 ///     .row(["2", "Kata", "87.2"])
 ///     .build();
 /// ```
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct TableBuilder {
     table: Table,
 }
@@ -117,15 +117,21 @@ impl TableBuilder {
         self
     }
 
-    /// Builds and returns the table.
+    /// Number of columns the built table would have.
     #[must_use]
-    pub fn build(self) -> Table {
-        self.table
+    pub fn cols(&self) -> usize {
+        self.table.cols()
     }
 
-    /// Builds the table and renders it to a string.
+    /// Builds and returns the table.
     #[must_use]
-    pub fn render(self) -> String {
+    pub fn build(&self) -> Table {
+        self.table.clone()
+    }
+
+    /// Builds and renders the table to a string.
+    #[must_use]
+    pub fn render(&self) -> String {
         self.table.render()
     }
 
