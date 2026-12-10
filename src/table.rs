@@ -170,6 +170,7 @@ impl Table {
         F: FnMut(&Row) -> bool,
     {
         self.rows.retain(predicate);
+        self.invalidate_cache();
     }
 
     /// Filters rows by the content of a specific column.
@@ -180,6 +181,7 @@ impl Table {
                 .get(column)
                 .is_some_and(|cell| cell.content() == value)
         });
+        self.invalidate_cache();
     }
 
     /// Filters rows by the content of a specific column using a predicate.
@@ -193,6 +195,7 @@ impl Table {
                 .get(column)
                 .is_some_and(|cell| predicate(cell.content()))
         });
+        self.invalidate_cache();
     }
 
     /// Filters rows where the specified column content contains the given substring.
@@ -202,6 +205,7 @@ impl Table {
                 .get(column)
                 .is_some_and(|cell| cell.content().contains(substring))
         });
+        self.invalidate_cache();
     }
 
     /// Returns a new table containing only rows that match the predicate.
@@ -246,6 +250,7 @@ impl Table {
 
         // Extend column alignments to include the new column
         self.column_alignments.push(alignment);
+        self.invalidate_cache();
     }
 
     /// Inserts a new column at the specified index.
@@ -274,6 +279,7 @@ impl Table {
         if index < self.column_alignments.len() {
             self.column_alignments.insert(index, alignment);
         }
+        self.invalidate_cache();
     }
 
     /// Removes a column at the specified index from all rows and headers.
@@ -305,6 +311,10 @@ impl Table {
             self.column_alignments.remove(index);
         }
 
+        if removed {
+            self.invalidate_cache();
+        }
+
         removed
     }
 
@@ -323,10 +333,12 @@ impl Table {
 
     pub fn set_padding(&mut self, padding: Padding) {
         self.padding = padding;
+        self.invalidate_cache();
     }
 
     pub fn spacing(&mut self, spacing: usize) {
         self.column_spacing = spacing;
+        self.invalidate_cache();
     }
 
     pub fn align(&mut self, column: usize, alignment: Alignment) {
@@ -344,6 +356,7 @@ impl Table {
 
     pub fn constrain(&mut self, constraint: WidthConstraint) {
         self.constraints.push(constraint);
+        self.invalidate_cache();
     }
 
     pub fn set_constraint(&mut self, column: usize, constraint: WidthConstraint) {
@@ -353,6 +366,7 @@ impl Table {
         if let Some(slot) = self.constraints.get_mut(column) {
             *slot = constraint;
         }
+        self.invalidate_cache();
     }
 
     #[must_use]
@@ -1267,7 +1281,7 @@ impl Default for Table {
     reason = "tests assert; working code returns errors"
 )]
 mod tests {
-    use crate::{Alignment, Table, TableStyle, VerticalAlignment};
+    use crate::{Alignment, Padding, Table, TableStyle, VerticalAlignment, WidthConstraint};
 
     #[test]
     fn new_is_empty() {
@@ -1763,6 +1777,125 @@ mod tests {
         let rendered = table.render();
         assert!(rendered.contains("日本語テストで..."));
         assert!(rendered.contains("🦀🚀🎉🦀🚀🎉🦀..."));
+    }
+
+    // Table mutators that change render output must keep the width cache
+    // fresh. Each test enumerates half of them; a new mutator belongs in one
+    // of the two lists plus an invalidate_cache() call.
+    type Mutator = (&'static str, Box<dyn Fn(&mut Table)>);
+
+    // Build with a cache-warming render; a 10-char cell makes the
+    // pre-mutation widths differ from the post-mutation widths.
+    fn build_with_cache() -> Table {
+        let mut t = Table::new();
+        t.set_headers(["A", "B"]);
+        t.add_row(["one", "two"]);
+        t.add_row(["xxxxxxxxxx", "y"]);
+        let _cached = t.render_cached();
+        t
+    }
+
+    // Goal: row, header and column mutators leave the width cache fresh.
+    #[test]
+    fn render_cached_matches_render_after_row_and_column_mutators() {
+        let mutators: Vec<Mutator> = vec![
+            ("add_row", Box::new(|t: &mut Table| t.add_row(["z"]))),
+            (
+                "insert_row",
+                Box::new(|t: &mut Table| t.insert_row(0, ["z"])),
+            ),
+            (
+                "remove_row",
+                Box::new(|t: &mut Table| {
+                    let _removed = t.remove_row(0);
+                }),
+            ),
+            (
+                "set_headers",
+                Box::new(|t: &mut Table| t.set_headers(["XXXX", "Y"])),
+            ),
+            (
+                "add_column",
+                Box::new(|t: &mut Table| {
+                    t.add_column(&["c1", "c2"], Alignment::Left);
+                }),
+            ),
+            (
+                "insert_column",
+                Box::new(|t: &mut Table| {
+                    t.insert_column(1, &["i1", "i2"], Alignment::Left);
+                }),
+            ),
+            (
+                "remove_column",
+                Box::new(|t: &mut Table| {
+                    let _removed = t.remove_column(1);
+                }),
+            ),
+        ];
+
+        for (name, apply) in mutators {
+            let mut table = build_with_cache();
+            apply(&mut table);
+            assert_eq!(
+                table.render_cached(),
+                table.render(),
+                "stale cache after {name}"
+            );
+        }
+    }
+
+    // Goal: layout mutators and filters leave the width cache fresh.
+    #[test]
+    fn render_cached_matches_render_after_layout_and_filter_mutators() {
+        let mutators: Vec<Mutator> = vec![
+            (
+                "set_padding",
+                Box::new(|t: &mut Table| t.set_padding(Padding::uniform(4))),
+            ),
+            ("spacing", Box::new(|t: &mut Table| t.spacing(6))),
+            (
+                "constrain",
+                Box::new(|t: &mut Table| t.constrain(WidthConstraint::Fixed(4))),
+            ),
+            (
+                "set_constraint",
+                Box::new(|t: &mut Table| {
+                    t.set_constraint(0, WidthConstraint::Fixed(5));
+                }),
+            ),
+            (
+                "filter",
+                Box::new(|t: &mut Table| {
+                    t.filter(|row| {
+                        row.cells()
+                            .first()
+                            .is_some_and(|cell| cell.content() == "one")
+                    });
+                }),
+            ),
+            ("filter_eq", Box::new(|t: &mut Table| t.filter_eq(0, "one"))),
+            (
+                "filter_col",
+                Box::new(|t: &mut Table| {
+                    t.filter_col(0, |content| content.contains('x'));
+                }),
+            ),
+            (
+                "filter_has",
+                Box::new(|t: &mut Table| t.filter_has(0, "xx")),
+            ),
+        ];
+
+        for (name, apply) in mutators {
+            let mut table = build_with_cache();
+            apply(&mut table);
+            assert_eq!(
+                table.render_cached(),
+                table.render(),
+                "stale cache after {name}"
+            );
+        }
     }
 
     // Goal: content whose char count equals the limit is left untouched.
