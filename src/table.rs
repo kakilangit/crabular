@@ -470,7 +470,11 @@ impl Table {
             } else {
                 content.to_string()
             };
-            new_row.push(Cell::new(&truncated, cell.alignment()));
+            let mut new_cell = Cell::new(&truncated, cell.alignment());
+            // Keep the cell's colspan — Cell::new defaults to span 1, which
+            // would collapse multi-column cells.
+            new_cell.set_span(cell.span());
+            new_row.push(new_cell);
         }
         new_row
     }
@@ -1305,7 +1309,8 @@ impl Default for Table {
 )]
 mod tests {
     use crate::{
-        Alignment, Padding, Percentage, Table, TableStyle, VerticalAlignment, WidthConstraint,
+        Alignment, Cell, Padding, Percentage, Row, Table, TableStyle, VerticalAlignment,
+        WidthConstraint,
     };
 
     #[test]
@@ -1558,6 +1563,27 @@ mod tests {
             table.column_alignments,
             vec![Alignment::Left, Alignment::Center, Alignment::Left]
         );
+    }
+
+    // Goal: truncation preserves colspan cells — a span-2 cell stays span 2
+    // (the old code rebuilt cells with Cell::new, hardcoding span 1).
+    #[test]
+    fn truncate_row_preserves_colspans() {
+        let mut table = Table::new().truncate(4);
+        table.set_headers(["A", "B", "C"]);
+        let mut row = Row::new();
+        let mut span_cell = Cell::new("abcdefgh", Alignment::Left);
+        span_cell.set_span(2);
+        row.push(span_cell);
+        row.push(Cell::new("x", Alignment::Left));
+        table.add_row(row);
+
+        let rendered = table.render();
+        assert!(rendered.contains("a..."));
+        // The spanned cell still owns columns 0–1: one boundary at each side,
+        // none between them.
+        let boundaries = Table::get_row_boundaries(table.rows().first().unwrap(), 3);
+        assert_eq!(boundaries, vec![true, false, true, true]);
     }
 
     #[test]
