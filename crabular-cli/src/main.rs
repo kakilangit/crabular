@@ -106,10 +106,16 @@ struct CsvParser {
 impl CsvParser {
     fn parse(&mut self, mut reader: Box<dyn Read>) -> io::Result<RowData> {
         let separator_char = self.separator.chars().next().unwrap_or(',');
+        let separator_byte = u8::try_from(separator_char).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "separator must be a single-byte character",
+            )
+        })?;
 
         let mut rdr: csv::Reader<_> = csv::ReaderBuilder::new()
             .has_headers(false)
-            .delimiter(separator_char as u8)
+            .delimiter(separator_byte)
             .from_reader(&mut *reader);
 
         let mut headers: Option<Vec<String>> = None;
