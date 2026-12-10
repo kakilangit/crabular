@@ -2091,12 +2091,14 @@ mod tests {
     }
 
     // Goal: render_cached reflects changes made after the cache warmed up:
-    // recalculate_widths must serve fresh widths, not stale ones.
+    // recalculate_widths must serve fresh widths, not stale ones. Seeding a
+    // deliberately wrong cache makes a no-op recalculate fail this test.
     #[test]
     fn recalculate_widths_forces_recalculation() {
         let mut table = Table::new().header(["A"]).row(["1"]);
 
         let _cached = table.render_cached();
+        *table.cached_widths.borrow_mut() = Some(vec![42]);
 
         table.recalculate_widths();
         assert_eq!(table.render_cached(), table.render());
