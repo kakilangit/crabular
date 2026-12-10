@@ -6,7 +6,9 @@
       "release-type": "simple",
       "include-component-in-tag": false,
       "extra-files": [
-        "Cargo.toml"
+        "Cargo.toml",
+        "crabular-cli/Cargo.toml",
+        "crabular-wasm/Cargo.toml"
       ]
     }
   }
