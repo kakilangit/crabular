@@ -30,7 +30,7 @@ overflow-checks = true
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
-# missing_debug_implementations lands with the API-consistency plan.
+missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 panic = "deny"

@@ -1,4 +1,5 @@
 use core::cell::RefCell;
+use std::io::Write as _;
 
 use crate::alignment::Alignment;
 use crate::cell::Cell;
@@ -13,6 +14,7 @@ use crate::vertical_alignment::VerticalAlignment;
 /// real width; callers needing exact widths should use fixed constraints.
 const PROPORTIONAL_BASE_WIDTH: usize = 120;
 
+#[derive(Debug, Clone)]
 pub struct Table {
     rows: Vec<Row>,
     headers: Option<Row>,
@@ -72,15 +74,31 @@ impl Table {
         self.invalidate_cache();
     }
 
-    pub fn insert_row<R: Into<Row>>(&mut self, index: usize, row: R) {
+    /// Inserts a row at the specified index.
+    ///
+    /// # Errors
+    /// Returns [`crate::IndexOutOfBounds`] when `index > len()`; insert
+    /// positions may be `0..=len()` (inserting at `len()` appends).
+    pub fn insert_row<R: Into<Row>>(
+        &mut self,
+        index: usize,
+        row: R,
+    ) -> Result<(), crate::IndexOutOfBounds> {
         let row = row.into();
         let row = if let Some(limit) = self.truncate {
             Self::truncate_row(&row, limit)
         } else {
             row
         };
+        if index > self.rows.len() {
+            return Err(crate::IndexOutOfBounds {
+                index,
+                len: self.rows.len(),
+            });
+        }
         self.rows.insert(index, row);
         self.invalidate_cache();
+        Ok(())
     }
 
     pub fn remove_row(&mut self, index: usize) -> Option<Row> {
@@ -253,8 +271,15 @@ impl Table {
             row.push(Cell::new(content, alignment));
         }
 
-        // Extend column alignments to include the new column
-        self.column_alignments.push(alignment);
+        // Record the alignment for the new column only when the per-column
+        // spec is complete. In the sparse state (no align() calls yet) the
+        // added cells already carry the alignment, and pushing here would
+        // land at index 0 and poison the column↔alignment mapping.
+        // `len + 1 == cols` (not `len == cols - 1`): an empty table has zero
+        // columns and must not underflow.
+        if self.column_alignments.len() + 1 == self.cols() {
+            self.column_alignments.push(alignment);
+        }
         self.invalidate_cache();
     }
 
@@ -263,16 +288,26 @@ impl Table {
     pub fn insert_column(&mut self, index: usize, values: &[&str], alignment: Alignment) {
         let mut value_iter = values.iter();
 
-        // Insert into headers if they exist
+        // Insert into headers if they exist; a headers row shorter than the
+        // index appends the cell (closest available position) instead of
+        // panicking.
         if let Some(ref mut headers) = self.headers {
             let content = value_iter.next().copied().unwrap_or("");
-            headers.insert(index, Cell::new(content, alignment));
+            if headers
+                .insert(index, Cell::new(content, alignment))
+                .is_err()
+            {
+                headers.push(Cell::new(content, alignment));
+            }
         }
 
-        // Insert into each row
+        // Insert into each row; ragged rows shorter than the index append,
+        // same as headers.
         for row in &mut self.rows {
             let content = value_iter.next().copied().unwrap_or("");
-            row.insert(index, Cell::new(content, alignment));
+            if row.insert(index, Cell::new(content, alignment)).is_err() {
+                row.push(Cell::new(content, alignment));
+            }
         }
 
         // Shift constraints if needed
@@ -280,9 +315,19 @@ impl Table {
             self.constraints.insert(index, WidthConstraint::Auto);
         }
 
-        // Shift column alignments if needed
-        if index < self.column_alignments.len() {
+        // Alignment spec bookkeeping, by spec state (see the state-table
+        // test below):
+        // - empty spec: stay sparse — the inserted cells carry the
+        //   alignment; `len + 1 == cols` also keeps the zero-column table
+        //   from underflowing.
+        // - partial spec (`0 < len < cols`): a mid-spec index shifts the
+        //   spec so existing entries keep their columns.
+        // - complete spec (`len + 1 == cols`): insert at the index, or push
+        //   for an append past the end.
+        if !self.column_alignments.is_empty() && index < self.column_alignments.len() {
             self.column_alignments.insert(index, alignment);
+        } else if self.column_alignments.len() + 1 == self.cols() {
+            self.column_alignments.push(alignment);
         }
         self.invalidate_cache();
     }
@@ -458,13 +503,23 @@ impl Table {
             } else {
                 content.to_string()
             };
-            new_row.push(Cell::new(&truncated, cell.alignment()));
+            let mut new_cell = Cell::new(&truncated, cell.alignment());
+            // Keep the cell's colspan — Cell::new defaults to span 1, which
+            // would collapse multi-column cells.
+            new_cell.set_span(cell.span());
+            new_row.push(new_cell);
         }
         new_row
     }
 
-    pub fn print(&self) {
-        print!("{}", self.render());
+    /// Prints the table to stdout.
+    ///
+    /// # Errors
+    /// Returns the underlying [`std::io::Error`] when writing to stdout
+    /// fails (e.g. a closed pipe) instead of panicking with exit code 101.
+    pub fn print(&self) -> std::io::Result<()> {
+        let mut stdout = std::io::stdout().lock();
+        write!(stdout, "{}", self.render())
     }
 
     /// Renders the table into a provided byte buffer, reusing the allocation.
@@ -1293,7 +1348,8 @@ impl Default for Table {
 )]
 mod tests {
     use crate::{
-        Alignment, Padding, Percentage, Table, TableStyle, VerticalAlignment, WidthConstraint,
+        Alignment, Cell, Padding, Percentage, Row, Table, TableStyle, VerticalAlignment,
+        WidthConstraint,
     };
 
     #[test]
@@ -1357,9 +1413,51 @@ mod tests {
         let mut table = Table::new();
         table.add_row(["a", "1"]);
         table.add_row(["c", "3"]);
-        table.insert_row(1, ["b", "2"]);
+        table.insert_row(1, ["b", "2"]).unwrap();
         assert_eq!(table.len(), 3);
         assert_eq!(table.rows()[1].cells()[0].content(), "b");
+    }
+
+    // Goal: inserting a row past the end reports the bounds instead of
+    // panicking; inserting at exactly len() appends.
+    #[test]
+    fn insert_row_past_end_is_an_error() {
+        let mut table = Table::new();
+        table.add_row(["a"]);
+        let err = table.insert_row(5, ["z"]).unwrap_err();
+        assert_eq!(err.index, 5);
+        assert_eq!(err.len, 1);
+        assert!(table.insert_row(1, ["z"]).is_ok());
+    }
+
+    // Goal: Table offers the standard derives the rest of the API has.
+    #[test]
+    fn table_implements_debug_and_clone() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["one", "two"]);
+        assert!(format!("{table:?}").contains("Table"));
+        let mut clone = table.clone();
+        assert_eq!(table.render(), clone.render());
+        clone.add_row(["three", "four"]);
+        assert_ne!(table.render(), clone.render());
+    }
+
+    // Goal: print reports io failures as a Result instead of panicking; on a
+    // healthy stdout it succeeds.
+    #[test]
+    fn print_returns_io_result() {
+        let table = Table::new().header(["A"]).row(["1"]);
+        assert!(table.print().is_ok());
+    }
+
+    // Goal: the string enums describe the rejected input instead of `Err(())`.
+    #[test]
+    fn from_str_errors_name_the_input() {
+        let err = "nope"
+            .parse::<Alignment>()
+            .expect_err("unknown variant must error");
+        assert_eq!(err.to_string(), "unknown Alignment variant: `nope`");
     }
 
     #[test]
@@ -1480,6 +1578,227 @@ mod tests {
         assert_eq!(table.rows()[0].cells()[1].content(), "zero");
         assert_eq!(table.rows()[1].cells()[1].content(), "first");
         assert_eq!(table.rows()[2].cells()[1].content(), "second");
+    }
+
+    // Goal: add_column records the new column's alignment at the right
+    // index when alignments are fully specified.
+    #[test]
+    fn add_column_alignment_lands_on_the_new_column() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["1", "2"]);
+        table.align(0, Alignment::Left);
+        table.align(1, Alignment::Left);
+        table.add_column(&["C", "3"], Alignment::Center);
+        assert_eq!(
+            table.column_alignments,
+            vec![Alignment::Left, Alignment::Left, Alignment::Center]
+        );
+    }
+
+    // Goal: without prior align() calls the alignment bookkeeping stays
+    // sparse — pushing would land at index 0 and poison the mapping; the
+    // added cells carry the alignment themselves and render honors them via
+    // the cell fallback.
+    #[test]
+    fn add_column_without_alignments_stays_sparse() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["1", "2"]);
+        table.add_column(&["C", "3"], Alignment::Center);
+        assert_eq!(
+            table.column_alignments,
+            Vec::<Alignment>::new(),
+            "alignment bookkeeping must stay sparse"
+        );
+        table.set_constraint(2, WidthConstraint::Fixed(9));
+        assert!(table.render().contains("    C    "));
+    }
+
+    // Goal: insert_column at an index beyond the alignment spec appends the
+    // alignment instead of dropping it.
+    #[test]
+    fn insert_column_appends_alignment_when_out_of_range() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["1", "2"]);
+        table.align(0, Alignment::Left);
+        table.align(1, Alignment::Left);
+        table.insert_column(2, &["C", "3"], Alignment::Center);
+        assert_eq!(
+            table.column_alignments,
+            vec![Alignment::Left, Alignment::Left, Alignment::Center]
+        );
+    }
+
+    // Goal: a mid-table insert shifts the existing alignment spec intact.
+    #[test]
+    fn insert_column_at_index_keeps_alignment_spec() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["1", "2"]);
+        table.align(0, Alignment::Left);
+        table.align(1, Alignment::Left);
+        table.insert_column(1, &["C", "3"], Alignment::Center);
+        assert_eq!(
+            table.column_alignments,
+            vec![Alignment::Left, Alignment::Center, Alignment::Left]
+        );
+    }
+
+    // Goal: truncation preserves colspan cells — a span-2 cell stays span 2
+    // (the old code rebuilt cells with Cell::new, hardcoding span 1).
+    #[test]
+    fn truncate_row_preserves_colspans() {
+        let mut table = Table::new().truncate(4);
+        table.set_headers(["A", "B", "C"]);
+        let mut row = Row::new();
+        let mut span_cell = Cell::new("abcdefgh", Alignment::Left);
+        span_cell.set_span(2);
+        row.push(span_cell);
+        row.push(Cell::new("x", Alignment::Left));
+        table.add_row(row);
+
+        let rendered = table.render();
+        assert!(rendered.contains("a..."));
+        // The spanned cell still owns columns 0–1: one boundary at each side,
+        // none between them.
+        let boundaries = Table::get_row_boundaries(table.rows().first().unwrap(), 3);
+        assert_eq!(boundaries, vec![true, false, true, true]);
+    }
+
+    type SpecCase = (&'static str, Box<dyn Fn(&mut Table)>, Vec<Alignment>);
+
+    // Builds the named alignment-spec state: `empty` (zero columns),
+    // `sparse_cols` (columns, no align() calls), `partial` (spec covers only
+    // column 0), `full` (spec covers every column).
+    fn spec_table(state: &str) -> Table {
+        let mut t = Table::new();
+        if state == "empty" {
+            return t;
+        }
+        t.set_headers(["A", "B"]);
+        t.add_row(["1", "2"]);
+        if state != "sparse_cols" {
+            t.align(0, Alignment::Left);
+            if state == "full" {
+                t.align(1, Alignment::Left);
+            }
+        }
+        t
+    }
+
+    // Goal: add_column keeps the alignment spec consistent with column
+    // indices in every spec state — the add row of the review's state table.
+    #[test]
+    fn alignment_spec_state_table_add() {
+        let center = Alignment::Center;
+        let cases: Vec<SpecCase> = vec![
+            (
+                "empty+add",
+                Box::new(move |t: &mut Table| t.add_column(&["C", "3"], center)),
+                Vec::new(),
+            ),
+            (
+                "sparse_cols+add",
+                Box::new(move |t: &mut Table| t.add_column(&["C", "3"], center)),
+                Vec::new(),
+            ),
+            (
+                "partial+add",
+                Box::new(move |t: &mut Table| t.add_column(&["C", "3"], center)),
+                vec![Alignment::Left],
+            ),
+            (
+                "full+add",
+                Box::new(move |t: &mut Table| t.add_column(&["C", "3"], center)),
+                vec![Alignment::Left, Alignment::Left, center],
+            ),
+        ];
+
+        for (name, op, expected) in cases {
+            let mut table = spec_table(name.split_once('+').unwrap().0);
+            op(&mut table);
+            assert_eq!(
+                table.column_alignments, expected,
+                "spec drifted for state {name}"
+            );
+        }
+    }
+
+    // Goal: insert_column keeps the alignment spec consistent with column
+    // indices in every spec state — the insert row of the review's state
+    // table.
+    #[test]
+    fn alignment_spec_state_table_insert() {
+        let center = Alignment::Center;
+        let cases: Vec<SpecCase> = vec![
+            (
+                "empty+insert",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(0, &["C", "3"], center);
+                }),
+                Vec::new(),
+            ),
+            (
+                "sparse_cols+insert",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(0, &["C", "3"], center);
+                }),
+                Vec::new(),
+            ),
+            (
+                "partial+insert_mid",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(0, &["C", "3"], center);
+                }),
+                vec![center, Alignment::Left],
+            ),
+            (
+                "partial+insert_append",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(2, &["C", "3"], center);
+                }),
+                vec![Alignment::Left],
+            ),
+            (
+                "full+insert_mid",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(1, &["C", "3"], center);
+                }),
+                vec![Alignment::Left, center, Alignment::Left],
+            ),
+            (
+                "full+insert_append",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(2, &["C", "3"], center);
+                }),
+                vec![Alignment::Left, Alignment::Left, center],
+            ),
+        ];
+
+        for (name, op, expected) in cases {
+            let mut table = spec_table(name.split_once('+').unwrap().0);
+            op(&mut table);
+            assert_eq!(
+                table.column_alignments, expected,
+                "spec drifted for state {name}"
+            );
+        }
+    }
+
+    // Goal: the very first add_column/insert_column on a zero-column table
+    // works instead of underflowing the alignment bookkeeping (with no
+    // headers or rows the values have nowhere to attach — the point is the
+    // missing panic).
+    #[test]
+    fn first_column_operations_on_empty_table_do_not_panic() {
+        let mut added = Table::new();
+        added.add_column(&["C", "3"], Alignment::Center);
+        let mut inserted = Table::new();
+        inserted.insert_column(0, &["C", "3"], Alignment::Center);
+        assert!(added.is_empty());
+        assert!(inserted.is_empty());
     }
 
     #[test]
@@ -1978,7 +2297,9 @@ mod tests {
             ("add_row", Box::new(|t: &mut Table| t.add_row(["z"]))),
             (
                 "insert_row",
-                Box::new(|t: &mut Table| t.insert_row(0, ["z"])),
+                Box::new(|t: &mut Table| {
+                    t.insert_row(0, ["z"]).unwrap();
+                }),
             ),
             (
                 "remove_row",

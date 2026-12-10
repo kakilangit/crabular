@@ -1,6 +1,6 @@
 use crate::Alignment;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Cell {
     content: String,
     alignment: Alignment,

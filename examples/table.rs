@@ -1,16 +1,19 @@
 //! Example demonstrating various table styles and features.
 
+use std::io;
+
 use crabular::{Alignment, Cell, Row, Table, TableBuilder, TableStyle, WidthConstraint};
 
-fn main() {
-    demo_styles();
-    demo_builder();
-    demo_colspan();
-    demo_invoice();
-    demo_truncate();
+fn main() -> io::Result<()> {
+    demo_styles()?;
+    demo_builder()?;
+    demo_colspan()?;
+    demo_invoice()?;
+    demo_truncate()?;
+    Ok(())
 }
 
-fn demo_styles() {
+fn demo_styles() -> io::Result<()> {
     // Basic table with Modern style
     println!("=== Modern Style ===");
     let mut table = Table::new();
@@ -19,30 +22,31 @@ fn demo_styles() {
     table.add_row(["Kelana", "30", "Berlin"]);
     table.add_row(["Kata", "25", "Yogyakarta"]);
     table.add_row(["Cherry Blossom", "35", "Bikini Bottom"]);
-    table.print();
+    table.print()?;
 
     // Classic style
     println!("\n=== Classic Style ===");
     table.set_style(TableStyle::Classic);
-    table.print();
+    table.print()?;
 
     // Minimal style
     println!("\n=== Minimal Style ===");
     table.set_style(TableStyle::Minimal);
-    table.print();
+    table.print()?;
 
     // Compact style
     println!("\n=== Compact Style ===");
     table.set_style(TableStyle::Compact);
-    table.print();
+    table.print()?;
 
     // Markdown style
     println!("\n=== Markdown Style ===");
     table.set_style(TableStyle::Markdown);
-    table.print();
+    table.print()?;
+    Ok(())
 }
 
-fn demo_builder() {
+fn demo_builder() -> io::Result<()> {
     // Using TableBuilder
     println!("\n=== TableBuilder with Constraints ===");
     TableBuilder::new()
@@ -56,10 +60,11 @@ fn demo_builder() {
             ["2", "Kata", "87.2"],
             ["3", "Cherry Blossom", "92.0"],
         ])
-        .print();
+        .print()?;
+    Ok(())
 }
 
-fn demo_colspan() {
+fn demo_colspan() -> io::Result<()> {
     // Colspan example
     println!("\n=== Colspan Example ===");
     let mut table = Table::new();
@@ -117,10 +122,11 @@ fn demo_colspan() {
         "just 1 column",
     ]);
 
-    table.print();
+    table.print()?;
+    Ok(())
 }
 
-fn demo_invoice() {
+fn demo_invoice() -> io::Result<()> {
     // Invoice style colspan example
     println!("\n=== Invoice Style with Colspan ===");
     let mut invoice = Table::new();
@@ -168,10 +174,11 @@ fn demo_invoice() {
     grand_total.push(Cell::new("$132", Alignment::Right));
     invoice.add_row(grand_total);
 
-    invoice.print();
+    invoice.print()?;
+    Ok(())
 }
 
-fn demo_truncate() {
+fn demo_truncate() -> io::Result<()> {
     println!("\n=== Truncate Example ===");
     TableBuilder::new()
         .style(TableStyle::Modern)
@@ -192,5 +199,6 @@ fn demo_truncate() {
                 "92.0",
             ],
         ])
-        .print();
+        .print()?;
+    Ok(())
 }

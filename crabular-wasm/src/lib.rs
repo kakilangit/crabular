@@ -10,12 +10,14 @@ use js_sys::Array;
 use wasm_bindgen::prelude::*;
 
 /// WASM-friendly table builder for JavaScript
+#[derive(Debug)]
 #[wasm_bindgen]
 pub struct JsTable {
     builder: RefCell<TableBuilder>,
 }
 
 /// A built table that can be manipulated
+#[derive(Debug)]
 #[wasm_bindgen]
 pub struct JsTableObject {
     table: RefCell<Table>,
