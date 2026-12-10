@@ -7,7 +7,7 @@
 
 # Crabular
 
-A high-performance ASCII table library for Rust with zero dependencies.
+An ASCII table library for Rust with zero dependencies.
 
 ## Features
 
@@ -23,29 +23,14 @@ A high-performance ASCII table library for Rust with zero dependencies.
 - **Zero dependencies** - No external crates required (core library)
 - **WebAssembly support** - Use in browsers and Node.js via `crabular` npm package
 - **Safe Rust** - `#![forbid(unsafe_code)]`
-- **High performance** - Zero-allocation Display trait, allocation pooling for repeated renders
 
 ## Performance
 
-Crabular v0.2.0+ includes Rust 1.93 optimizations for significant performance improvements:
+The core render path computes column widths once and builds rows from them.
+No benchmark numbers are published; if throughput matters for your workload,
+measure it yourself — a `cargo bench` setup is welcome as a contribution.
 
-### Zero-Allocation Display
-
-```rust
-use crabular::Table;
-
-let table = Table::new()
-    .header(["Name", "Age"])
-    .row(["Kata", "30"]);
-
-// Zero-allocation printing (20-40% faster)
-println!("{table}");
-
-// For comparison, this allocates:
-println!("{}", table.render());
-```
-
-### Allocation Pooling for Repeated Renders
+### Reusing the output buffer across renders
 
 ```rust,ignore
 use std::io::{stdout, Write};
@@ -57,8 +42,6 @@ for item in 0..10 {
     stdout().write_all(&buffer)?;
 }
 ```
-
-**Benefits:** 30-50% faster for repeated renders (pagination, filtering UI)
 
 ## Installation
 
@@ -177,7 +160,7 @@ Output:
 └─────┴────────────┴───────────────────────┴───────┘
 ```
 
-**Note:** Truncation is applied lazily during row insertion, so there's zero overhead when not used.
+**Note:** Truncation is applied once at insertion time, not at render; nothing runs when it is unset.
 
 ## Table Styles
 
