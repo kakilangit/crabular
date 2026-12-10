@@ -430,10 +430,19 @@ crabular-cli -s markdown -i data.csv
 | `-o, --output <FILE>` | Output file path |
 | `-s, --style <STYLE>` | Table style: classic, modern, minimal, compact, markdown |
 | `--format <FORMAT>` | Input format: csv, tsv, ssv, json, jsonl |
-| `-S, --separator <CHAR>` | Field separator, single-byte ASCII (default: auto-detect) |
+| `-S, --separator <CHAR>` | Field separator, single-byte ASCII (absent: the format's separator — comma for CSV/JSON/JSONL, tab for TSV, space for SSV) |
 | `--truncate N` | Truncate cell content to N characters with "..." suffix |
 | `--no-header` | Treat all rows as data (no header row) |
 | `--skip-header` | Skip first row, treat remaining as data |
+
+## Failure behavior
+
+Invalid JSON fails with the parser's position and exit code 2 — no table is
+rendered. Unparsable or non-object JSONL lines and non-object items inside a JSON
+array are warned about on stderr, skipped, and reported with exit code 2
+after the good lines are rendered.
+Control characters and newlines inside cells are escaped or stripped so the
+rendered table stays intact.
 
  ## API Reference
 
