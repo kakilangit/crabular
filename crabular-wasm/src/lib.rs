@@ -4,6 +4,7 @@
 //! enabling browser and Node.js usage.
 
 use core::cell::RefCell;
+use core::str::FromStr;
 
 use crabular::{Alignment, Padding, Table, TableBuilder, TableStyle, VerticalAlignment};
 use js_sys::Array;
@@ -41,18 +42,23 @@ impl JsTable {
     }
 
     /// Set the table style
+    ///
+    /// # Errors
+    /// Returns the [`crabular::UnknownVariant`] message when `style` names
+    /// no variant — no silent Classic fallback.
     #[wasm_bindgen(js_name = style)]
-    pub fn set_style(&self, style: &str) {
-        let table_style = parse_style(style);
+    pub fn set_style(&self, style: &str) -> Result<(), String> {
+        let table_style = parse_style(style)?;
         let builder = self.builder.take();
         let new_builder = builder.style(table_style);
         self.builder.replace(new_builder);
+        Ok(())
     }
 
     /// Add a header row
     #[wasm_bindgen(js_name = header)]
     pub fn set_header(&self, headers: &Array) {
-        let headers_vec = array_to_vec(headers);
+        let headers_vec = array_to_strings(headers);
         let builder = self.builder.take();
         let new_builder = builder.header(headers_vec);
         self.builder.replace(new_builder);
@@ -61,7 +67,7 @@ impl JsTable {
     /// Add a data row
     #[wasm_bindgen(js_name = row)]
     pub fn add_row(&self, row: &Array) {
-        let row_vec = array_to_vec(row);
+        let row_vec = array_to_strings(row);
         let builder = self.builder.take();
         let new_builder = builder.row(row_vec);
         self.builder.replace(new_builder);
@@ -73,7 +79,7 @@ impl JsTable {
         let mut builder = self.builder.take();
         for row in rows.iter() {
             if let Ok(arr) = row.dyn_into::<Array>() {
-                let row_vec = array_to_vec(&arr);
+                let row_vec = array_to_strings(&arr);
                 builder = builder.row(row_vec);
             }
         }
@@ -81,21 +87,32 @@ impl JsTable {
     }
 
     /// Set alignment for a specific column
+    ///
+    /// # Errors
+    /// Returns a message when `alignment` names no variant, or when
+    /// `column` is beyond the table's current column count (the builder
+    /// vectors are never resized from JavaScript).
     #[wasm_bindgen(js_name = align)]
-    pub fn set_align(&self, column: usize, alignment: &str) {
-        let align = parse_alignment(alignment);
+    pub fn set_align(&self, column: usize, alignment: &str) -> Result<(), String> {
+        let align = parse_alignment(alignment)?;
+        validate_column(column, self.builder.borrow().cols())?;
         let builder = self.builder.take();
         let new_builder = builder.align(column, align);
         self.builder.replace(new_builder);
+        Ok(())
     }
 
     /// Set vertical alignment for all cells
+    ///
+    /// # Errors
+    /// Returns the parse message when `alignment` names no variant.
     #[wasm_bindgen(js_name = valign)]
-    pub fn set_valign(&self, alignment: &str) {
-        let valign = parse_vertical_alignment(alignment);
+    pub fn set_valign(&self, alignment: &str) -> Result<(), String> {
+        let valign = parse_vertical_alignment(alignment)?;
         let builder = self.builder.take();
         let new_builder = builder.valign(valign);
         self.builder.replace(new_builder);
+        Ok(())
     }
 
     /// Set cell padding
@@ -114,21 +131,20 @@ impl JsTable {
         self.builder.replace(new_builder);
     }
 
-    /// Render the table to a string
+    /// Render the table to a string. The builder state is kept: rendering
+    /// is non-destructive, so the table can be rendered again after more
+    /// rows are added, or built into a [`JsTableObject`].
     #[wasm_bindgen]
     pub fn render(&self) -> String {
-        let builder = self.builder.take();
-        let result = builder.render();
-        self.builder.replace(TableBuilder::new());
-        result
+        self.builder.borrow().clone().render()
     }
 
-    /// Build and return the table object
+    /// Build and return the table object. The builder state is kept, so the
+    /// table can still be extended and rebuilt.
     #[wasm_bindgen(js_name = build)]
     pub fn build_table(&self) -> JsTableObject {
-        let builder = self.builder.take();
         JsTableObject {
-            table: RefCell::new(builder.build()),
+            table: RefCell::new(self.builder.borrow().clone().build()),
         }
     }
 }
@@ -156,44 +172,74 @@ impl JsTableObject {
     /// Add a row to the table
     #[wasm_bindgen(js_name = addRow)]
     pub fn add_row(&self, row: &Array) {
-        let row_vec = array_to_vec(row);
+        let row_vec = array_to_strings(row);
         self.table.borrow_mut().add_row(row_vec);
     }
 
     /// Sort by a column (ascending)
+    ///
+    /// # Errors
+    /// Returns a message when `column` is beyond the table's column count.
     #[wasm_bindgen]
-    pub fn sort(&self, column: usize) {
+    pub fn sort(&self, column: usize) -> Result<(), String> {
+        validate_column(column, self.table.borrow().cols())?;
         self.table.borrow_mut().sort(column);
+        Ok(())
     }
 
     /// Sort by a column (descending)
+    ///
+    /// # Errors
+    /// Returns a message when `column` is beyond the table's column count.
     #[wasm_bindgen(js_name = sortDesc)]
-    pub fn sort_desc(&self, column: usize) {
+    pub fn sort_desc(&self, column: usize) -> Result<(), String> {
+        validate_column(column, self.table.borrow().cols())?;
         self.table.borrow_mut().sort_desc(column);
+        Ok(())
     }
 
     /// Sort by a column numerically (ascending)
+    ///
+    /// # Errors
+    /// Returns a message when `column` is beyond the table's column count.
     #[wasm_bindgen(js_name = sortNum)]
-    pub fn sort_num(&self, column: usize) {
+    pub fn sort_num(&self, column: usize) -> Result<(), String> {
+        validate_column(column, self.table.borrow().cols())?;
         self.table.borrow_mut().sort_num(column);
+        Ok(())
     }
 
     /// Sort by a column numerically (descending)
+    ///
+    /// # Errors
+    /// Returns a message when `column` is beyond the table's column count.
     #[wasm_bindgen(js_name = sortNumDesc)]
-    pub fn sort_num_desc(&self, column: usize) {
+    pub fn sort_num_desc(&self, column: usize) -> Result<(), String> {
+        validate_column(column, self.table.borrow().cols())?;
         self.table.borrow_mut().sort_num_desc(column);
+        Ok(())
     }
 
     /// Filter rows by exact column match
+    ///
+    /// # Errors
+    /// Returns a message when `column` is beyond the table's column count.
     #[wasm_bindgen(js_name = filterEq)]
-    pub fn filter_eq(&self, column: usize, value: &str) {
+    pub fn filter_eq(&self, column: usize, value: &str) -> Result<(), String> {
+        validate_column(column, self.table.borrow().cols())?;
         self.table.borrow_mut().filter_eq(column, value);
+        Ok(())
     }
 
     /// Filter rows where column contains substring
+    ///
+    /// # Errors
+    /// Returns a message when `column` is beyond the table's column count.
     #[wasm_bindgen(js_name = filterHas)]
-    pub fn filter_has(&self, column: usize, substring: &str) {
+    pub fn filter_has(&self, column: usize, substring: &str) -> Result<(), String> {
+        validate_column(column, self.table.borrow().cols())?;
         self.table.borrow_mut().filter_has(column, substring);
+        Ok(())
     }
 
     /// Render the table to a string
@@ -210,13 +256,20 @@ impl JsTableObject {
 }
 
 /// Convenience function to create and render a table in one call
+///
+/// # Errors
+/// Returns the parse message when `style` is `Some` and names no variant —
+/// no silent Classic fallback.
 #[wasm_bindgen(js_name = createTable)]
 #[expect(
     clippy::needless_pass_by_value,
     reason = "wasm-bindgen requires the Option<String> by value"
 )]
-pub fn create_table(data: &Array, style: Option<String>) -> String {
-    let table_style = style.as_deref().map_or(TableStyle::Classic, parse_style);
+pub fn create_table(data: &Array, style: Option<String>) -> Result<String, String> {
+    let table_style = match style.as_deref() {
+        Some(s) => parse_style(s)?,
+        None => TableStyle::Classic,
+    };
 
     let mut builder = TableBuilder::new().style(table_style);
 
@@ -224,63 +277,77 @@ pub fn create_table(data: &Array, style: Option<String>) -> String {
     if let Some(first_row) = iter.next()
         && let Ok(arr) = first_row.dyn_into::<Array>()
     {
-        let row_vec = array_to_vec(&arr);
+        let row_vec = array_to_strings(&arr);
         builder = builder.header(row_vec);
     }
 
     for row in iter {
         if let Ok(arr) = row.dyn_into::<Array>() {
-            let row_vec = array_to_vec(&arr);
+            let row_vec = array_to_strings(&arr);
             builder = builder.row(row_vec);
         }
     }
 
-    builder.render()
+    Ok(builder.render())
 }
 
 /// Render a simple table from rows
+///
+/// # Errors
+/// Returns the parse message when `style` is `Some` and names no variant —
+/// no silent Classic fallback.
 #[wasm_bindgen(js_name = renderRows)]
 #[expect(
     clippy::needless_pass_by_value,
     reason = "wasm-bindgen requires the Option<String> by value"
 )]
-pub fn render_rows(rows: &Array, style: Option<String>) -> String {
-    let table_style = style.as_deref().map_or(TableStyle::Classic, parse_style);
+pub fn render_rows(rows: &Array, style: Option<String>) -> Result<String, String> {
+    let table_style = match style.as_deref() {
+        Some(s) => parse_style(s)?,
+        None => TableStyle::Classic,
+    };
 
     let mut builder = TableBuilder::new().style(table_style);
 
     for row in rows.iter() {
         if let Ok(arr) = row.dyn_into::<Array>() {
-            let row_vec = array_to_vec(&arr);
+            let row_vec = array_to_strings(&arr);
             builder = builder.row(row_vec);
         }
     }
 
-    builder.render()
+    Ok(builder.render())
 }
 
-fn parse_style(style: &str) -> TableStyle {
-    style.parse().unwrap_or(TableStyle::Classic)
+fn parse_style(style: &str) -> Result<TableStyle, String> {
+    TableStyle::from_str(style).map_err(|e| e.to_string())
 }
 
-fn parse_alignment(align: &str) -> Alignment {
-    align.parse().unwrap_or(Alignment::Left)
+fn parse_alignment(align: &str) -> Result<Alignment, String> {
+    Alignment::from_str(align).map_err(|e| e.to_string())
 }
 
-fn parse_vertical_alignment(align: &str) -> VerticalAlignment {
-    align.parse().unwrap_or(VerticalAlignment::Top)
+fn parse_vertical_alignment(align: &str) -> Result<VerticalAlignment, String> {
+    VerticalAlignment::from_str(align).map_err(|e| e.to_string())
 }
 
-fn array_to_vec(arr: &Array) -> Vec<&str> {
-    arr.iter()
-        .filter_map(|val| val.as_string())
-        .map(|s| {
-            // Leak the string to get a &'static str
-            // This is safe for wasm as the strings are short-lived during conversion
-            // (the leak itself is a known defect, tracked in the wasm lifecycle plan)
-            &*Box::leak(s.into_boxed_str())
-        })
-        .collect()
+fn validate_column(column: usize, cols: usize) -> Result<(), String> {
+    if column < cols {
+        Ok(())
+    } else {
+        Err(format!(
+            "column index {column} out of range: the table has {cols} columns"
+        ))
+    }
+}
+
+/// Copies the JS array's string entries into owned Rust strings.
+///
+/// The rows are rebuilt with owned `String`s inside the table, so nothing
+/// borrows from this vector and nothing is leaked — the previous
+/// `Box::leak` version grew without bound in long-running JS hosts.
+fn array_to_strings(arr: &Array) -> Vec<String> {
+    arr.iter().filter_map(|val| val.as_string()).collect()
 }
 
 #[cfg(test)]
@@ -295,31 +362,123 @@ mod tests {
 
     #[test]
     fn test_parse_style() {
-        assert_eq!(parse_style("classic"), TableStyle::Classic);
-        assert_eq!(parse_style("modern"), TableStyle::Modern);
-        assert_eq!(parse_style("MARKDOWN"), TableStyle::Markdown);
-        assert_eq!(parse_style("unknown"), TableStyle::Classic);
+        assert_eq!(parse_style("classic"), Ok(TableStyle::Classic));
+        assert_eq!(parse_style("modern"), Ok(TableStyle::Modern));
+        assert_eq!(parse_style("MARKDOWN"), Ok(TableStyle::Markdown));
+        // No silent Classic fallback: unknown names error.
+        assert!(parse_style("unknown").is_err());
     }
 
     #[test]
     fn test_parse_alignment() {
-        assert_eq!(parse_alignment("left"), Alignment::Left);
-        assert_eq!(parse_alignment("center"), Alignment::Center);
-        assert_eq!(parse_alignment("right"), Alignment::Right);
-        assert_eq!(parse_alignment("unknown"), Alignment::Left);
+        assert_eq!(parse_alignment("left"), Ok(Alignment::Left));
+        assert_eq!(parse_alignment("center"), Ok(Alignment::Center));
+        assert_eq!(parse_alignment("right"), Ok(Alignment::Right));
+        assert!(parse_alignment("unknown").is_err());
     }
 
     #[test]
     fn test_parse_vertical_alignment() {
-        assert_eq!(parse_vertical_alignment("top"), VerticalAlignment::Top);
+        assert_eq!(parse_vertical_alignment("top"), Ok(VerticalAlignment::Top));
         assert_eq!(
             parse_vertical_alignment("middle"),
-            VerticalAlignment::Middle
+            Ok(VerticalAlignment::Middle)
         );
         assert_eq!(
             parse_vertical_alignment("bottom"),
-            VerticalAlignment::Bottom
+            Ok(VerticalAlignment::Bottom)
         );
-        assert_eq!(parse_vertical_alignment("unknown"), VerticalAlignment::Top);
+        assert!(parse_vertical_alignment("unknown").is_err());
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "tests assert; working code returns errors"
+)]
+mod lifecycle_tests {
+
+    use crate::JsTable;
+
+    // js_sys::Array and error JsValues abort on a non-wasm host, so these
+    // tests cover the pure validators and the non-array lifecycle paths.
+    // Array paths (add_row & co.) are exercised by the wasm build check and
+    // JS-side usage; their strings are owned end-to-end (no Box::leak).
+
+    // Goal: render is non-destructive — two consecutive renders are equal
+    // and builder state (padding, spacing) survives the render.
+    #[test]
+    fn render_twice_is_identical() {
+        let js_table = JsTable::new();
+        js_table.set_padding(2, 2);
+        js_table.set_spacing(3);
+        let first = js_table.render();
+        let second = js_table.render();
+        assert_eq!(first, second);
+    }
+
+    // Goal: build_table leaves the builder intact — the JsTable still
+    // renders the same output and a second build produces an equal object.
+    #[test]
+    fn build_table_keeps_builder_usable() {
+        let js_table = JsTable::new();
+        js_table.set_padding(2, 2);
+        let object = js_table.build_table();
+        let first = js_table.render();
+        let object2 = js_table.build_table();
+        assert_eq!(object.render(), object2.render());
+        assert_eq!(first, js_table.render());
+    }
+
+    // Goal: an out-of-range column is rejected with a descriptive message
+    // instead of resizing builder vectors unboundedly (set_align with
+    // 4_000_000_000 used to abort the process).
+    #[test]
+    fn set_align_rejects_out_of_range_column() {
+        let js_table = JsTable::new();
+        let err = js_table.set_align(4_000_000_000, "right").unwrap_err();
+        assert!(err.contains("4_000_000_000".replace('_', "").as_str()));
+        assert!(err.contains("0 columns"));
+    }
+
+    // Goal: an unknown style is rejected instead of silently defaulting to
+    // Classic.
+    #[test]
+    fn set_style_rejects_unknown_style() {
+        let js_table = JsTable::new();
+        let err = js_table.set_style("nope").unwrap_err();
+        assert!(err.contains("TableStyle"));
+        assert!(err.contains("nope"));
+    }
+
+    // Goal: an unknown vertical alignment is rejected too.
+    #[test]
+    fn set_valign_rejects_unknown_alignment() {
+        let js_table = JsTable::new();
+        let err = js_table.set_valign("diagonal").unwrap_err();
+        assert!(err.contains("VerticalAlignment"));
+    }
+
+    // Goal: valid inputs keep working through the validators.
+    #[test]
+    fn valid_style_and_valign_are_accepted() {
+        let js_table = JsTable::new();
+        js_table.set_style("modern").unwrap();
+        js_table.set_valign("middle").unwrap();
+        // A zero-column builder has no columns to align: rejected.
+        assert!(js_table.set_align(0, "right").is_err());
+        // The style took effect: render still succeeds.
+        assert_eq!(js_table.render(), js_table.render());
+    }
+
+    // Goal: the column validator itself is exact about the boundary.
+    #[test]
+    fn validate_column_bounds() {
+        use crate::validate_column;
+        assert!(validate_column(0, 1).is_ok());
+        assert!(validate_column(2, 3).is_ok());
+        assert!(validate_column(3, 3).is_err());
+        assert!(validate_column(99, 1).is_err());
     }
 }
