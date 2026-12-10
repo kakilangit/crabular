@@ -10,6 +10,14 @@ use serde_json::Value;
 ///
 /// The field separator (-S) must be a single-byte ASCII character;
 /// multi-byte separators are rejected with an error.
+///
+/// Control characters (newlines, tabs, carriage returns and other non-
+/// printable characters) inside cells are escaped or stripped so the table
+/// stays intact.
+///
+/// Invalid JSON is an error (exit code 2, no table is rendered). Unparsable
+/// JSONL lines are warned about on stderr, skipped, and reported with exit
+/// code 2 after the good lines are rendered.
 #[derive(Debug, Parser)]
 #[command(name = "crabular", author, version)]
 struct Cli {
@@ -22,8 +30,10 @@ struct Cli {
     #[arg(short, long)]
     output: Option<PathBuf>,
 
-    #[arg(short = 'S', long, default_value = ",")]
-    separator: String,
+    /// Field separator; single-byte ASCII. Defaults to the format's
+    /// separator (`,` for CSV/JSON/JSONL, tab for TSV, space for SSV).
+    #[arg(short = 'S', long)]
+    separator: Option<String>,
 
     #[arg(long, value_enum, default_value = "csv")]
     format: DataFormat,
@@ -82,6 +92,9 @@ impl From<StyleArg> for TableStyle {
 struct RowData {
     headers: Option<Vec<String>>,
     rows: Vec<Vec<String>>,
+    /// Number of JSONL lines that could not be parsed (reported, not
+    /// silently dropped).
+    bad_lines: usize,
 }
 
 enum DataParser {
@@ -154,7 +167,11 @@ impl CsvParser {
             }
         }
 
-        Ok(RowData { headers, rows })
+        Ok(RowData {
+            headers,
+            rows,
+            bad_lines: 0,
+        })
     }
 }
 
@@ -186,15 +203,16 @@ impl JsonParser {
         let mut content = String::new();
         reader.read_to_string(&mut content)?;
 
-        let value: Value = match serde_json::from_str(&content) {
-            Ok(v) => v,
-            Err(_) => {
-                return Ok(RowData {
-                    headers: None,
-                    rows: vec![vec!["Invalid JSON format".to_string()]],
-                });
-            }
-        };
+        let value: Value = serde_json::from_str(&content).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "invalid JSON at line {} column {}: {e}",
+                    e.line(),
+                    e.column()
+                ),
+            )
+        })?;
 
         let mut keys: Vec<String> = Vec::new();
         let rows: Vec<Vec<String>> = match value {
@@ -216,7 +234,11 @@ impl JsonParser {
 
         let headers = if keys.is_empty() { None } else { Some(keys) };
 
-        Ok(RowData { headers, rows })
+        Ok(RowData {
+            headers,
+            rows,
+            bad_lines: 0,
+        })
     }
 }
 
@@ -232,22 +254,36 @@ impl JsonlParser {
         reader.read_to_string(&mut content)?;
 
         let mut keys: Vec<String> = Vec::new();
-        let rows: Vec<Vec<String>> = content
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        let mut bad_lines = 0usize;
+        for (number, line) in content
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .filter_map(|line| {
-                let value: Value = serde_json::from_str(line).ok()?;
-                if let Value::Object(obj) = &value {
-                    Some(extract_row(obj, &mut keys))
-                } else {
-                    None
+            .enumerate()
+        {
+            let value: Value = match serde_json::from_str(line) {
+                Ok(v) => v,
+                Err(e) => {
+                    bad_lines += 1;
+                    eprintln!(
+                        "warning: skipping unparsable JSONL line {}: {e}",
+                        number + 1
+                    );
+                    continue;
                 }
-            })
-            .collect();
+            };
+            if let Value::Object(obj) = &value {
+                rows.push(extract_row(obj, &mut keys));
+            }
+        }
 
         let headers = if keys.is_empty() { None } else { Some(keys) };
 
-        Ok(RowData { headers, rows })
+        Ok(RowData {
+            headers,
+            rows,
+            bad_lines,
+        })
     }
 }
 
@@ -286,14 +322,22 @@ fn main() -> io::Result<()> {
         ));
     };
 
-    let separator = if args.separator == "," {
-        args.format.default_separator().to_string()
-    } else {
-        args.separator.clone()
-    };
+    let separator = args
+        .separator
+        .clone()
+        .unwrap_or_else(|| args.format.default_separator().to_string());
 
     let mut data_parser = create_parser(&args, separator);
-    let data = data_parser.parse(file)?;
+    let mut data = data_parser.parse(file).map_err(|e| {
+        if e.kind() == io::ErrorKind::InvalidData {
+            // Parse failures get a clean message and exit code 2, distinct
+            // from io errors (exit 1).
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+        e
+    })?;
+    sanitize_cells(&mut data);
 
     if let Some(headers) = data.headers {
         builder = builder.header(headers.iter().map(String::as_str).collect::<Vec<_>>());
@@ -311,7 +355,44 @@ fn main() -> io::Result<()> {
         print!("{output}");
     }
 
+    // Output first, failure second: the good lines still render, but the
+    // exit code reports the dropped ones.
+    if data.bad_lines > 0 {
+        eprintln!(
+            "error: {} JSONL line(s) could not be parsed and were skipped",
+            data.bad_lines
+        );
+        std::process::exit(2);
+    }
+
     Ok(())
+}
+
+/// Replaces newlines, tabs and carriage returns with their escaped forms and
+/// strips other control characters, so multi-line CSV fields cannot break
+/// the rendered table.
+fn sanitize_cells(data: &mut RowData) {
+    let clean = |cell: &mut String| {
+        if cell.chars().any(char::is_control) {
+            let sanitized: String = cell
+                .chars()
+                .map(|c| match c {
+                    '\n' => "\\n".to_string(),
+                    '\r' => "\\r".to_string(),
+                    '\t' => "\\t".to_string(),
+                    c if c.is_control() => String::new(),
+                    c => c.to_string(),
+                })
+                .collect();
+            *cell = sanitized;
+        }
+    };
+    if let Some(headers) = &mut data.headers {
+        headers.iter_mut().for_each(clean);
+    }
+    data.rows
+        .iter_mut()
+        .for_each(|row| row.iter_mut().for_each(clean));
 }
 
 #[cfg(test)]
@@ -323,6 +404,55 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    // Goal: invalid JSON is an error with position information, not a
+    // one-cell "Invalid JSON format" table and exit 0.
+    #[test]
+    fn invalid_json_is_reported_with_position() {
+        let err = JsonParser::parse(Box::new(Cursor::new(b"{not json".to_vec()))).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let message = err.to_string();
+        assert!(message.contains("line 1"), "message: {message}");
+        assert!(message.contains("column"), "message: {message}");
+    }
+
+    // Goal: an unparsable JSONL line is counted (and warned about) instead
+    // of silently dropped; the good lines still parse.
+    #[test]
+    fn jsonl_bad_lines_are_counted() {
+        let input = b"{\"a\":1}\nnot json\n{\"a\":2}\n";
+        let data = JsonlParser::parse(Box::new(Cursor::new(input.to_vec()))).unwrap();
+        assert_eq!(data.rows.len(), 2);
+        assert_eq!(data.bad_lines, 1);
+    }
+
+    // Goal: clean JSONL has zero bad lines.
+    #[test]
+    fn jsonl_clean_input_has_no_bad_lines() {
+        let input = b"{\"a\":1}\n{\"a\":2}\n";
+        let data = JsonlParser::parse(Box::new(Cursor::new(input.to_vec()))).unwrap();
+        assert_eq!(data.rows.len(), 2);
+        assert_eq!(data.bad_lines, 0);
+    }
+
+    // Goal: control characters and newlines inside cells are escaped or
+    // stripped so a quoted multi-line CSV field cannot break the table.
+    #[test]
+    fn multiline_csv_field_is_escaped() {
+        let mut parser = CsvParser {
+            separator: ",".to_string(),
+            no_header: false,
+            skip_header: false,
+        };
+        let mut data = parser
+            .parse(Box::new(Cursor::new(
+                b"a,b\n\"line1\nline2\x01x\",2\n".to_vec(),
+            )))
+            .unwrap();
+        sanitize_cells(&mut data);
+        let cell = &data.rows[0][0];
+        assert_eq!(cell, "line1\\nline2x");
+    }
 
     // Goal: a multi-byte separator is rejected with InvalidInput instead of
     // being silently byte-truncated.
