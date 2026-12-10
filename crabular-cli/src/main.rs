@@ -104,14 +104,6 @@ struct CsvParser {
 }
 
 impl CsvParser {
-    fn new(separator: String, no_header: bool, skip_header: bool) -> Self {
-        Self {
-            separator,
-            no_header,
-            skip_header,
-        }
-    }
-
     fn parse(&mut self, mut reader: Box<dyn Read>) -> io::Result<RowData> {
         let separator_char = self.separator.chars().next().unwrap_or(',');
 
@@ -241,16 +233,13 @@ impl JsonlParser {
     }
 }
 
-fn create_parser(
-    format: DataFormat,
-    separator: String,
-    no_header: bool,
-    skip_header: bool,
-) -> DataParser {
-    match format {
-        DataFormat::Csv | DataFormat::Tsv | DataFormat::Ssv => {
-            DataParser::Csv(CsvParser::new(separator, no_header, skip_header))
-        }
+fn create_parser(args: &Cli, separator: String) -> DataParser {
+    match args.format {
+        DataFormat::Csv | DataFormat::Tsv | DataFormat::Ssv => DataParser::Csv(CsvParser {
+            separator,
+            no_header: args.no_header,
+            skip_header: args.skip_header,
+        }),
         DataFormat::Json => DataParser::Json(JsonParser::new()),
         DataFormat::Jsonl => DataParser::Jsonl(JsonlParser::new()),
     }
@@ -285,7 +274,7 @@ fn main() -> io::Result<()> {
         args.separator.clone()
     };
 
-    let mut data_parser = create_parser(args.format, separator, args.no_header, args.skip_header);
+    let mut data_parser = create_parser(&args, separator);
     let data = data_parser.parse(file)?;
 
     if let Some(headers) = data.headers {

@@ -209,7 +209,10 @@ impl JsTableObject {
 
 /// Convenience function to create and render a table in one call
 #[wasm_bindgen(js_name = createTable)]
-#[allow(clippy::needless_pass_by_value)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "wasm-bindgen requires the Option<String> by value"
+)]
 pub fn create_table(data: &Array, style: Option<String>) -> String {
     let table_style = style.as_deref().map_or(TableStyle::Classic, parse_style);
 
@@ -235,7 +238,10 @@ pub fn create_table(data: &Array, style: Option<String>) -> String {
 
 /// Render a simple table from rows
 #[wasm_bindgen(js_name = renderRows)]
-#[allow(clippy::needless_pass_by_value)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "wasm-bindgen requires the Option<String> by value"
+)]
 pub fn render_rows(rows: &Array, style: Option<String>) -> String {
     let table_style = style.as_deref().map_or(TableStyle::Classic, parse_style);
 
@@ -269,12 +275,17 @@ fn array_to_vec(arr: &Array) -> Vec<&str> {
         .map(|s| {
             // Leak the string to get a &'static str
             // This is safe for wasm as the strings are short-lived during conversion
-            Box::leak(s.into_boxed_str()) as &str
+            // (the leak itself is a known defect, tracked in the wasm lifecycle plan)
+            &*Box::leak(s.into_boxed_str())
         })
         .collect()
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "tests assert; working code returns errors"
+)]
 mod tests {
     use crabular::{Alignment, TableStyle, VerticalAlignment};
 

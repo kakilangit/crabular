@@ -20,6 +20,10 @@ impl core::str::FromStr for Alignment {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "tests assert; working code returns errors"
+)]
 mod tests {
     use crate::Alignment;
 
@@ -46,7 +50,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::clone_on_copy)]
+    #[expect(
+        clippy::clone_on_copy,
+        reason = "the test exercises Clone explicitly on a Copy type"
+    )]
     fn clone_trait() {
         let alignment = Alignment::Center;
         let cloned = alignment.clone();

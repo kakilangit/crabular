@@ -24,13 +24,40 @@ authors = ["kakilangit <crates@kakilangit.dev>"]
 license = "MIT"
 repository = "https://github.com/kakilangit/crabular"
 
+[profile.release]
+# House style: a wrapped total must not pass guards in release builds.
+overflow-checks = true
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# missing_debug_implementations lands with the API-consistency plan.
 
 [workspace.lints.clippy]
 panic = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+disallowed_macros = "deny"
+indexing_slicing = "deny"
+as_conversions = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+integer_division = "warn"
+large_futures = "warn"
+too_many_lines = "warn"
+too_many_arguments = "warn"
+fn_params_excessive_bools = "warn"
+struct_excessive_bools = "warn"
+needless_pass_by_value = "warn"
+trivially_copy_pass_by_ref = "warn"
 pedantic = { level = "deny", priority = 1 }
 
 [dependencies]
