@@ -1669,12 +1669,29 @@ mod tests {
 
     type SpecCase = (&'static str, Box<dyn Fn(&mut Table)>, Vec<Alignment>);
 
-    // Goal: the alignment spec stays consistent with column indices across
-    // add/insert for every spec state — the state table from the review
-    // (empty, partial, full × add_column, insert mid, insert append).
+    // Builds the named alignment-spec state: `empty` (zero columns),
+    // `sparse_cols` (columns, no align() calls), `partial` (spec covers only
+    // column 0), `full` (spec covers every column).
+    fn spec_table(state: &str) -> Table {
+        let mut t = Table::new();
+        if state == "empty" {
+            return t;
+        }
+        t.set_headers(["A", "B"]);
+        t.add_row(["1", "2"]);
+        if state != "sparse_cols" {
+            t.align(0, Alignment::Left);
+            if state == "full" {
+                t.align(1, Alignment::Left);
+            }
+        }
+        t
+    }
+
+    // Goal: add_column keeps the alignment spec consistent with column
+    // indices in every spec state — the add row of the review's state table.
     #[test]
-    fn alignment_spec_state_table() {
-        let left = Alignment::Left;
+    fn alignment_spec_state_table_add() {
         let center = Alignment::Center;
         let cases: Vec<SpecCase> = vec![
             (
@@ -1683,59 +1700,85 @@ mod tests {
                 Vec::new(),
             ),
             (
-                "empty+insert",
-                Box::new(move |t: &mut Table| t.insert_column(0, &["C", "3"], center)),
+                "sparse_cols+add",
+                Box::new(move |t: &mut Table| t.add_column(&["C", "3"], center)),
                 Vec::new(),
             ),
             (
                 "partial+add",
                 Box::new(move |t: &mut Table| t.add_column(&["C", "3"], center)),
-                vec![left],
-            ),
-            (
-                "partial+insert_mid",
-                Box::new(move |t: &mut Table| t.insert_column(0, &["C", "3"], center)),
-                vec![center, left],
-            ),
-            (
-                "partial+insert_append",
-                Box::new(move |t: &mut Table| t.insert_column(2, &["C", "3"], center)),
-                vec![left],
+                vec![Alignment::Left],
             ),
             (
                 "full+add",
                 Box::new(move |t: &mut Table| t.add_column(&["C", "3"], center)),
-                vec![left, left, center],
-            ),
-            (
-                "full+insert_mid",
-                Box::new(move |t: &mut Table| t.insert_column(1, &["C", "3"], center)),
-                vec![left, center, left],
-            ),
-            (
-                "full+insert_append",
-                Box::new(move |t: &mut Table| t.insert_column(2, &["C", "3"], center)),
-                vec![left, left, center],
+                vec![Alignment::Left, Alignment::Left, center],
             ),
         ];
 
         for (name, op, expected) in cases {
-            let mut table = if name.starts_with("partial") {
-                let mut t = Table::new();
-                t.set_headers(["A", "B"]);
-                t.add_row(["1", "2"]);
-                t.align(0, left);
-                t
-            } else if name.starts_with("full") {
-                let mut t = Table::new();
-                t.set_headers(["A", "B"]);
-                t.add_row(["1", "2"]);
-                t.align(0, left);
-                t.align(1, left);
-                t
-            } else {
-                Table::new()
-            };
+            let mut table = spec_table(name.split_once('+').unwrap().0);
+            op(&mut table);
+            assert_eq!(
+                table.column_alignments, expected,
+                "spec drifted for state {name}"
+            );
+        }
+    }
+
+    // Goal: insert_column keeps the alignment spec consistent with column
+    // indices in every spec state — the insert row of the review's state
+    // table.
+    #[test]
+    fn alignment_spec_state_table_insert() {
+        let center = Alignment::Center;
+        let cases: Vec<SpecCase> = vec![
+            (
+                "empty+insert",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(0, &["C", "3"], center);
+                }),
+                Vec::new(),
+            ),
+            (
+                "sparse_cols+insert",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(0, &["C", "3"], center);
+                }),
+                Vec::new(),
+            ),
+            (
+                "partial+insert_mid",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(0, &["C", "3"], center);
+                }),
+                vec![center, Alignment::Left],
+            ),
+            (
+                "partial+insert_append",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(2, &["C", "3"], center);
+                }),
+                vec![Alignment::Left],
+            ),
+            (
+                "full+insert_mid",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(1, &["C", "3"], center);
+                }),
+                vec![Alignment::Left, center, Alignment::Left],
+            ),
+            (
+                "full+insert_append",
+                Box::new(move |t: &mut Table| {
+                    t.insert_column(2, &["C", "3"], center);
+                }),
+                vec![Alignment::Left, Alignment::Left, center],
+            ),
+        ];
+
+        for (name, op, expected) in cases {
+            let mut table = spec_table(name.split_once('+').unwrap().0);
             op(&mut table);
             assert_eq!(
                 table.column_alignments, expected,
