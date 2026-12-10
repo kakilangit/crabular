@@ -427,11 +427,14 @@ impl Table {
         let mut new_row = Row::new();
         for cell in row.cells() {
             let content = cell.content();
-            let truncated = if content.len() > limit {
+            // Char semantics, like `format_cell`: byte slicing would panic on
+            // multi-byte content and misjudge the limit.
+            let truncated = if content.chars().count() > limit {
                 if limit > 3 {
-                    format!("{}...", &content[..limit - 3])
+                    let head: String = content.chars().take(limit - 3).collect();
+                    format!("{head}...")
                 } else {
-                    content[..limit].to_string()
+                    content.chars().take(limit).collect()
                 }
             } else {
                 content.to_string()
@@ -1747,6 +1750,29 @@ mod tests {
     fn format_cell_truncation() {
         let result = Table::format_cell("hello world", 8, Alignment::Left);
         assert_eq!(result, "hello...");
+    }
+
+    // Goal: truncate counts characters, not bytes — CJK and emoji cells must
+    // not panic and must truncate at char boundaries (chars, consistent with
+    // format_cell; combining marks count as separate chars).
+    #[test]
+    fn truncate_row_unicode_no_panic() {
+        let mut table = Table::new().truncate(10);
+        table.add_row(["日本語テストですが長い"]); // 11 chars, 33 bytes
+        table.add_row(["🦀🚀🎉🦀🚀🎉🦀🚀🎉🦀🚀🎉"]); // 12 chars, 48 bytes
+        let rendered = table.render();
+        assert!(rendered.contains("日本語テストで..."));
+        assert!(rendered.contains("🦀🚀🎉🦀🚀🎉🦀..."));
+    }
+
+    // Goal: content whose char count equals the limit is left untouched.
+    #[test]
+    fn truncate_row_exact_char_count_untouched() {
+        let mut table = Table::new().truncate(6);
+        table.add_row(["日本語テスト"]); // exactly 6 chars, 18 bytes
+        let rendered = table.render();
+        assert!(rendered.contains("日本語テスト"));
+        assert!(!rendered.contains("..."));
     }
 
     #[test]
