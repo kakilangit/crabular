@@ -1,3 +1,5 @@
+use core::cell::RefCell;
+
 use crate::alignment::Alignment;
 use crate::cell::Cell;
 use crate::constraint::WidthConstraint;
@@ -5,7 +7,6 @@ use crate::padding::Padding;
 use crate::row::Row;
 use crate::style::{BorderChars, TableStyle};
 use crate::vertical_alignment::VerticalAlignment;
-use core::cell::RefCell;
 
 pub struct Table {
     rows: Vec<Row>,
@@ -1519,14 +1520,14 @@ mod tests {
         table.render_into(&mut buffer).unwrap();
 
         assert!(buffer.capacity() >= original_capacity);
-        assert!(!buffer.is_empty());
+        assert_ne!(buffer, Vec::new());
     }
 
     #[test]
     fn render_single_row() {
         let table = Table::new().row(["a", "b"]);
         let output = table.render();
-        assert!(!output.is_empty());
+        assert_ne!(output, "");
         assert!(output.contains('a'));
         assert!(output.contains('b'));
     }
@@ -1721,7 +1722,7 @@ mod tests {
         table.recalculate_widths();
         let result = table.render_cached();
 
-        assert!(!result.is_empty());
+        assert_ne!(result, "");
     }
 
     #[test]

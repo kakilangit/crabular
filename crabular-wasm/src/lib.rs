@@ -4,6 +4,7 @@
 //! enabling browser and Node.js usage.
 
 use core::cell::RefCell;
+
 use crabular::{Alignment, Padding, Table, TableBuilder, TableStyle, VerticalAlignment};
 use js_sys::Array;
 use wasm_bindgen::prelude::*;
@@ -275,10 +276,9 @@ fn array_to_vec(arr: &Array) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use crate::parse_alignment;
-    use crate::parse_style;
-    use crate::parse_vertical_alignment;
     use crabular::{Alignment, TableStyle, VerticalAlignment};
+
+    use crate::{parse_alignment, parse_style, parse_vertical_alignment};
 
     #[test]
     fn test_parse_style() {

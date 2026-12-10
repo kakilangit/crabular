@@ -231,7 +231,7 @@ mod tests {
             .header(["Name", "Age"])
             .row(["Kata", "30"])
             .render();
-        assert!(!output.is_empty());
+        assert_ne!(output, "");
         assert!(output.contains("Name"));
         assert!(output.contains("Kata"));
     }
