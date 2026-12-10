@@ -356,8 +356,8 @@ fn validate_column(column: usize, cols: usize) -> Result<(), String> {
 }
 
 /// Upper bound for JS-supplied padding and spacing. Terminal layouts need
-/// single digits; the bound exists so the render arithmetic cannot overflow
-/// on wasm32 (usize = u32) and trap the page.
+/// single digits; the bound keeps the render arithmetic from overflowing on
+/// wasm32 (usize = u32) for any table whose output fits wasm32 memory.
 const MAX_LAYOUT_VALUE: usize = 10_000;
 
 fn validate_layout_value(value: usize, name: &str) -> Result<(), String> {
@@ -516,6 +516,13 @@ mod lifecycle_tests {
         assert!(err.contains("spacing 3000000000"));
         assert!(js_table.set_padding(1, 2).is_ok());
         assert!(js_table.set_spacing(4).is_ok());
+        // The boundary itself: MAX_LAYOUT_VALUE accepted, one past rejected.
+        assert!(js_table.set_padding(crate::MAX_LAYOUT_VALUE, 1).is_ok());
+        assert!(
+            js_table
+                .set_padding(crate::MAX_LAYOUT_VALUE + 1, 1)
+                .is_err()
+        );
     }
 
     // Goal: the column validator itself is exact about the boundary.
