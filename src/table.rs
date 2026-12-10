@@ -8,6 +8,11 @@ use crate::row::Row;
 use crate::style::{BorderChars, TableStyle};
 use crate::vertical_alignment::VerticalAlignment;
 
+/// Terminal width assumed when distributing proportional widths — the
+/// historical 120-column assumption, now named. It is not the terminal's
+/// real width; callers needing exact widths should use fixed constraints.
+const PROPORTIONAL_BASE_WIDTH: usize = 120;
+
 pub struct Table {
     rows: Vec<Row>,
     headers: Option<Row>,
@@ -170,6 +175,7 @@ impl Table {
         F: FnMut(&Row) -> bool,
     {
         self.rows.retain(predicate);
+        self.invalidate_cache();
     }
 
     /// Filters rows by the content of a specific column.
@@ -180,6 +186,7 @@ impl Table {
                 .get(column)
                 .is_some_and(|cell| cell.content() == value)
         });
+        self.invalidate_cache();
     }
 
     /// Filters rows by the content of a specific column using a predicate.
@@ -193,6 +200,7 @@ impl Table {
                 .get(column)
                 .is_some_and(|cell| predicate(cell.content()))
         });
+        self.invalidate_cache();
     }
 
     /// Filters rows where the specified column content contains the given substring.
@@ -202,6 +210,7 @@ impl Table {
                 .get(column)
                 .is_some_and(|cell| cell.content().contains(substring))
         });
+        self.invalidate_cache();
     }
 
     /// Returns a new table containing only rows that match the predicate.
@@ -246,6 +255,7 @@ impl Table {
 
         // Extend column alignments to include the new column
         self.column_alignments.push(alignment);
+        self.invalidate_cache();
     }
 
     /// Inserts a new column at the specified index.
@@ -274,6 +284,7 @@ impl Table {
         if index < self.column_alignments.len() {
             self.column_alignments.insert(index, alignment);
         }
+        self.invalidate_cache();
     }
 
     /// Removes a column at the specified index from all rows and headers.
@@ -305,6 +316,10 @@ impl Table {
             self.column_alignments.remove(index);
         }
 
+        if removed {
+            self.invalidate_cache();
+        }
+
         removed
     }
 
@@ -323,10 +338,12 @@ impl Table {
 
     pub fn set_padding(&mut self, padding: Padding) {
         self.padding = padding;
+        self.invalidate_cache();
     }
 
     pub fn spacing(&mut self, spacing: usize) {
         self.column_spacing = spacing;
+        self.invalidate_cache();
     }
 
     pub fn align(&mut self, column: usize, alignment: Alignment) {
@@ -344,6 +361,7 @@ impl Table {
 
     pub fn constrain(&mut self, constraint: WidthConstraint) {
         self.constraints.push(constraint);
+        self.invalidate_cache();
     }
 
     pub fn set_constraint(&mut self, column: usize, constraint: WidthConstraint) {
@@ -353,6 +371,7 @@ impl Table {
         if let Some(slot) = self.constraints.get_mut(column) {
             *slot = constraint;
         }
+        self.invalidate_cache();
     }
 
     #[must_use]
@@ -427,11 +446,14 @@ impl Table {
         let mut new_row = Row::new();
         for cell in row.cells() {
             let content = cell.content();
-            let truncated = if content.len() > limit {
+            // Char semantics, like `format_cell`: byte slicing would panic on
+            // multi-byte content and misjudge the limit.
+            let truncated = if content.chars().count() > limit {
                 if limit > 3 {
-                    format!("{}...", &content[..limit - 3])
+                    let head: String = content.chars().take(limit - 3).collect();
+                    format!("{head}...")
                 } else {
-                    content[..limit].to_string()
+                    content.chars().take(limit).collect()
                 }
             } else {
                 content.to_string()
@@ -679,17 +701,23 @@ impl Table {
     }
 
     fn apply_proportional_constraints(&self, widths: &mut [usize]) {
-        let total_percentage: u8 = self
+        // Sum percentages in u32 with checked_add: a u8 total wrapped on
+        // overflow, letting totals past the `> 100` guard produce wrong
+        // widths (the defect this closes).
+        let total_percentage: u32 = self
             .constraints
             .iter()
             .filter_map(|c| {
                 if let WidthConstraint::Proportional(p) = c {
-                    Some(*p)
+                    Some(u32::from(p.get()))
                 } else {
                     None
                 }
             })
-            .sum();
+            .try_fold(0u32, u32::checked_add)
+            // Unreachable in practice (each term is 1..=100); a theoretical
+            // overflow means "no proportional pass", same as > 100.
+            .unwrap_or(0);
 
         if total_percentage == 0 || total_percentage > 100 {
             return;
@@ -699,8 +727,8 @@ impl Table {
         let spacing = self
             .column_spacing
             .saturating_mul(widths.len().saturating_sub(1));
-        let max_width: usize = 120;
-        let available_width = max_width.saturating_sub(padding * widths.len() + spacing);
+        let available_width =
+            PROPORTIONAL_BASE_WIDTH.saturating_sub(padding * widths.len() + spacing);
 
         let proportional_width = available_width;
         for (i, constraint) in self.constraints.iter().enumerate() {
@@ -712,7 +740,7 @@ impl Table {
                     clippy::integer_division,
                     reason = "floor rounding intended: a column gets its exact percentage share"
                 )]
-                let calculated_width = (proportional_width * usize::from(*percentage)) / 100;
+                let calculated_width = (proportional_width * usize::from(percentage.get())) / 100;
                 *width = (*width).max(calculated_width);
             }
         }
@@ -1264,7 +1292,9 @@ impl Default for Table {
     reason = "tests assert; working code returns errors"
 )]
 mod tests {
-    use crate::{Alignment, Table, TableStyle, VerticalAlignment};
+    use crate::{
+        Alignment, Padding, Percentage, Table, TableStyle, VerticalAlignment, WidthConstraint,
+    };
 
     #[test]
     fn new_is_empty() {
@@ -1749,22 +1779,329 @@ mod tests {
         assert_eq!(result, "hello...");
     }
 
+    // Goal: truncate counts characters, not bytes — CJK and emoji cells must
+    // not panic and must truncate at char boundaries (chars, consistent with
+    // format_cell; combining marks count as separate chars).
+    #[test]
+    fn truncate_row_unicode_no_panic() {
+        let mut table = Table::new().truncate(10);
+        table.add_row(["日本語テストですが長い"]); // 11 chars, 33 bytes
+        table.add_row(["🦀🚀🎉🦀🚀🎉🦀🚀🎉🦀🚀🎉"]); // 12 chars, 48 bytes
+        let rendered = table.render();
+        assert!(rendered.contains("日本語テストで..."));
+        assert!(rendered.contains("🦀🚀🎉🦀🚀🎉🦀..."));
+    }
+
+    // Goal: percentages summing above 100 are skipped as a whole — no u8
+    // wrap-around. Three times 100 wrapped to 44 in the old u8 sum, passing
+    // the guard and misshaping the widths.
+    #[test]
+    fn proportional_constraints_over_100_are_skipped() {
+        let full = Percentage::new(100).unwrap();
+        let mut constrained = Table::new();
+        constrained.set_headers(["A", "B"]);
+        constrained.add_row(["one", "two"]);
+        constrained.constrain(WidthConstraint::Proportional(full));
+        constrained.constrain(WidthConstraint::Proportional(full));
+        constrained.constrain(WidthConstraint::Proportional(full));
+
+        let mut unconstrained = Table::new();
+        unconstrained.set_headers(["A", "B"]);
+        unconstrained.add_row(["one", "two"]);
+
+        assert_eq!(constrained.render(), unconstrained.render());
+    }
+
+    // Goal: valid proportional constraints still shape the widths.
+    #[test]
+    fn proportional_constraints_under_100_apply() {
+        let half = Percentage::new(50).unwrap();
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["one", "two"]);
+        table.constrain(WidthConstraint::Proportional(half));
+        table.constrain(WidthConstraint::Proportional(half));
+        let rendered = table.render();
+        assert!(rendered.contains("one"));
+        assert!(rendered.contains("two"));
+    }
+
+    // Mutators covered by the render_cached_matches_render_after_* tests
+    // (recalculate_widths has its own named test that asserts cache
+    // freshness).
+    const CACHE_ACCOUNTED: &[&str] = &[
+        "add_column",
+        "add_row",
+        "constrain",
+        "filter",
+        "filter_col",
+        "filter_eq",
+        "filter_has",
+        "insert_column",
+        "insert_row",
+        "recalculate_widths",
+        "remove_column",
+        "remove_row",
+        "set_constraint",
+        "set_headers",
+        "set_padding",
+        "spacing",
+    ];
+    // Width-neutral mutators with the reason each is safe.
+    const WIDTH_NEUTRAL: &[(&str, &str)] = &[
+        (
+            "sort",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        (
+            "sort_by",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        (
+            "sort_desc",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        (
+            "sort_num",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        (
+            "sort_num_desc",
+            "reorders rows; per-column width maxima are order-independent",
+        ),
+        ("set_style", "changes borders only; widths unchanged"),
+        ("align", "lays content inside existing widths"),
+        ("valign", "pads lines vertically; widths unchanged"),
+    ];
+
+    // Collects the names of `pub fn ...(&mut self` items from `source`.
+    // Comments are stripped first, then wrapped signature lines are joined,
+    // so rustfmt-broken lines cannot escape the scan.
+    fn table_mutators_in(source: &str) -> Vec<String> {
+        let code: String = source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut names = Vec::new();
+        let mut search = 0;
+        while let Some(rel) = code[search..].find("pub fn ") {
+            let rest = &code[search + rel + "pub fn ".len()..];
+            let Some(open) = rest.find('(') else {
+                break;
+            };
+            let Some(close) = rest.find(')') else {
+                break;
+            };
+            let name = rest[..open].split('<').next().unwrap_or("").trim();
+            let params = &rest[open..=close];
+            if !name.is_empty() && params.contains("&mut self") {
+                names.push(name.to_string());
+            }
+            search += rel + "pub fn ".len() + close + 1;
+        }
+        names
+    }
+
+    // Goal: the scan skips its own comment mentions and still catches a
+    // rustfmt-wrapped signature — the escape that a line-based parse had.
+    #[test]
+    fn mutator_scan_skips_comments_and_catches_wrapped_signatures() {
+        let fixture = concat!(
+            "// every `pub fn ...(&mut self` mention in a comment is ignored\n",
+            "pub struct X;\n",
+            "impl X {\n",
+            "    pub fn set_cell(\n",
+            "        &mut self,\n",
+            "    ) {}\n",
+        );
+        assert_eq!(table_mutators_in(fixture), vec!["set_cell".to_string()]);
+    }
+
+    // Goal: the stale-width invariant is checked, not remembered. Every
+    // `pub fn ...(&mut self` on Table must be either covered by the two
+    // render_cached_matches_render_after_* tests (which call
+    // invalidate_cache) or listed width-neutral with the reason it is safe.
+    #[test]
+    fn every_table_mutator_is_cache_accounted_for() {
+        let source = include_str!("table.rs");
+        // Only the implementation is scanned: the tests module mentions
+        // `pub fn` in comments and fixtures.
+        let impl_source = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let parsed = table_mutators_in(impl_source);
+
+        for name in &parsed {
+            let accounted = CACHE_ACCOUNTED.iter().any(|n| n == name);
+            let neutral = WIDTH_NEUTRAL.iter().any(|(n, _)| n == name);
+            assert!(
+                accounted || neutral,
+                "mutator `{name}` is not cache-accounted: call \
+                 invalidate_cache(), add it to the render_cached tests, or \
+                 record why it is width-neutral"
+            );
+        }
+        // Reverse direction: the lists stay honest about what exists.
+        for name in CACHE_ACCOUNTED {
+            assert!(
+                parsed.iter().any(|n| n == name),
+                "CACHE_ACCOUNTED lists `{name}`, which is no longer a Table mutator"
+            );
+        }
+        for (name, _) in WIDTH_NEUTRAL {
+            assert!(
+                parsed.iter().any(|n| n == name),
+                "WIDTH_NEUTRAL lists `{name}`, which is no longer a Table mutator"
+            );
+        }
+    }
+
+    // Table mutators that change render output must keep the width cache
+    // fresh. Each test enumerates half of them; a new mutator belongs in one
+    // of the two lists plus an invalidate_cache() call.
+    type Mutator = (&'static str, Box<dyn Fn(&mut Table)>);
+
+    // Build with a cache-warming render; a 10-char cell makes the
+    // pre-mutation widths differ from the post-mutation widths.
+    fn build_with_cache() -> Table {
+        let mut t = Table::new();
+        t.set_headers(["A", "B"]);
+        t.add_row(["one", "two"]);
+        t.add_row(["xxxxxxxxxx", "y"]);
+        let _cached = t.render_cached();
+        t
+    }
+
+    // Goal: row, header and column mutators leave the width cache fresh.
+    #[test]
+    fn render_cached_matches_render_after_row_and_column_mutators() {
+        let mutators: Vec<Mutator> = vec![
+            ("add_row", Box::new(|t: &mut Table| t.add_row(["z"]))),
+            (
+                "insert_row",
+                Box::new(|t: &mut Table| t.insert_row(0, ["z"])),
+            ),
+            (
+                "remove_row",
+                Box::new(|t: &mut Table| {
+                    let _removed = t.remove_row(0);
+                }),
+            ),
+            (
+                "set_headers",
+                Box::new(|t: &mut Table| t.set_headers(["XXXX", "Y"])),
+            ),
+            (
+                "add_column",
+                Box::new(|t: &mut Table| {
+                    t.add_column(&["c1", "c2"], Alignment::Left);
+                }),
+            ),
+            (
+                "insert_column",
+                Box::new(|t: &mut Table| {
+                    t.insert_column(1, &["i1", "i2"], Alignment::Left);
+                }),
+            ),
+            (
+                "remove_column",
+                Box::new(|t: &mut Table| {
+                    let _removed = t.remove_column(1);
+                }),
+            ),
+        ];
+
+        for (name, apply) in mutators {
+            let mut table = build_with_cache();
+            apply(&mut table);
+            assert_eq!(
+                table.render_cached(),
+                table.render(),
+                "stale cache after {name}"
+            );
+        }
+    }
+
+    // Goal: layout mutators and filters leave the width cache fresh.
+    #[test]
+    fn render_cached_matches_render_after_layout_and_filter_mutators() {
+        let mutators: Vec<Mutator> = vec![
+            (
+                "set_padding",
+                Box::new(|t: &mut Table| t.set_padding(Padding::uniform(4))),
+            ),
+            ("spacing", Box::new(|t: &mut Table| t.spacing(6))),
+            (
+                "constrain",
+                Box::new(|t: &mut Table| t.constrain(WidthConstraint::Fixed(4))),
+            ),
+            (
+                "set_constraint",
+                Box::new(|t: &mut Table| {
+                    t.set_constraint(0, WidthConstraint::Fixed(5));
+                }),
+            ),
+            (
+                "filter",
+                Box::new(|t: &mut Table| {
+                    t.filter(|row| {
+                        row.cells()
+                            .first()
+                            .is_some_and(|cell| cell.content() == "one")
+                    });
+                }),
+            ),
+            ("filter_eq", Box::new(|t: &mut Table| t.filter_eq(0, "one"))),
+            (
+                "filter_col",
+                Box::new(|t: &mut Table| {
+                    t.filter_col(0, |content| content.contains('x'));
+                }),
+            ),
+            (
+                "filter_has",
+                Box::new(|t: &mut Table| t.filter_has(0, "xx")),
+            ),
+        ];
+
+        for (name, apply) in mutators {
+            let mut table = build_with_cache();
+            apply(&mut table);
+            assert_eq!(
+                table.render_cached(),
+                table.render(),
+                "stale cache after {name}"
+            );
+        }
+    }
+
+    // Goal: content whose char count equals the limit is left untouched.
+    #[test]
+    fn truncate_row_exact_char_count_untouched() {
+        let mut table = Table::new().truncate(6);
+        table.add_row(["日本語テスト"]); // exactly 6 chars, 18 bytes
+        let rendered = table.render();
+        assert!(rendered.contains("日本語テスト"));
+        assert!(!rendered.contains("..."));
+    }
+
     #[test]
     fn format_cell_exact_width() {
         let result = Table::format_cell("test", 4, Alignment::Left);
         assert_eq!(result, "test");
     }
 
+    // Goal: render_cached reflects changes made after the cache warmed up:
+    // recalculate_widths must serve fresh widths, not stale ones. Seeding a
+    // deliberately wrong cache makes a no-op recalculate fail this test.
     #[test]
     fn recalculate_widths_forces_recalculation() {
         let mut table = Table::new().header(["A"]).row(["1"]);
 
         let _cached = table.render_cached();
+        *table.cached_widths.borrow_mut() = Some(vec![42]);
 
         table.recalculate_widths();
-        let result = table.render_cached();
-
-        assert_ne!(result, "");
+        assert_eq!(table.render_cached(), table.render());
     }
 
     #[test]
