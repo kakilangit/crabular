@@ -16,8 +16,9 @@ use serde_json::Value;
 /// stays intact.
 ///
 /// Invalid JSON is an error (exit code 2, no table is rendered). Unparsable
-/// JSONL lines are warned about on stderr, skipped, and reported with exit
-/// code 2 after the good lines are rendered.
+/// or non-object JSONL lines are warned about on stderr, skipped, and
+/// reported with exit code 2 after the good lines are rendered. Non-object
+/// items inside a JSON array are skipped the same way.
 #[derive(Debug, Parser)]
 #[command(name = "crabular", author, version)]
 struct Cli {
@@ -92,11 +93,14 @@ impl From<StyleArg> for TableStyle {
 struct RowData {
     headers: Option<Vec<String>>,
     rows: Vec<Vec<String>>,
-    /// Number of JSONL lines that could not be parsed (reported, not
-    /// silently dropped).
+    /// Number of input items that could not be rendered (unparsable or
+    /// non-object) — reported, never silently dropped.
     bad_lines: usize,
+    /// One message per dropped item; printed to stderr by `main`.
+    warnings: Vec<String>,
 }
 
+#[derive(Debug)]
 enum DataParser {
     Csv(CsvParser),
     Json(JsonParser),
@@ -113,6 +117,7 @@ impl DataParser {
     }
 }
 
+#[derive(Debug)]
 struct CsvParser {
     separator: String,
     no_header: bool,
@@ -171,6 +176,7 @@ impl CsvParser {
             headers,
             rows,
             bad_lines: 0,
+            warnings: Vec::new(),
         })
     }
 }
@@ -192,6 +198,7 @@ fn extract_row(obj: &serde_json::Map<String, Value>, keys: &mut Vec<String>) -> 
         .collect()
 }
 
+#[derive(Debug)]
 struct JsonParser;
 
 impl JsonParser {
@@ -208,15 +215,12 @@ impl JsonParser {
         })?;
 
         let mut keys: Vec<String> = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
         let rows: Vec<Vec<String>> = match value {
             Value::Array(arr) => arr
                 .iter()
                 .filter_map(|item| {
-                    if let Value::Object(obj) = item {
-                        Some(extract_row(obj, &mut keys))
-                    } else {
-                        None
-                    }
+                    collect_object_row(item, &mut keys, &mut warnings, "JSON array item")
                 })
                 .collect(),
             Value::Object(obj) => {
@@ -231,17 +235,20 @@ impl JsonParser {
                 ));
             }
         };
+        let bad_lines = warnings.len();
 
         let headers = if keys.is_empty() { None } else { Some(keys) };
 
         Ok(RowData {
             headers,
             rows,
-            bad_lines: 0,
+            bad_lines,
+            warnings,
         })
     }
 }
 
+#[derive(Debug)]
 struct JsonlParser;
 
 impl JsonlParser {
@@ -255,36 +262,31 @@ impl JsonlParser {
 
         let mut keys: Vec<String> = Vec::new();
         let mut rows: Vec<Vec<String>> = Vec::new();
-        let mut bad_lines = 0usize;
+        let mut warnings: Vec<String> = Vec::new();
         // Enumerate over file lines so warnings name the real line number;
         // blank lines are skipped inside the loop.
         for (number, line) in content.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
+            let line_number = number + 1;
             let value: Value = match serde_json::from_str(line) {
                 Ok(v) => v,
                 Err(e) => {
-                    bad_lines += 1;
-                    eprintln!(
-                        "warning: skipping unparsable JSONL line {}: {e}",
-                        number + 1
-                    );
+                    warnings.push(format!("skipping unparsable JSONL line {line_number}: {e}"));
                     continue;
                 }
             };
-            if let Value::Object(obj) = &value {
-                rows.push(extract_row(obj, &mut keys));
-            } else {
-                // A parsable line that is not an object is still data we
-                // cannot render: report it, never drop silently.
-                bad_lines += 1;
-                eprintln!(
-                    "warning: skipping JSONL line {}: not a JSON object",
-                    number + 1
-                );
+            if let Some(row) = collect_object_row(
+                &value,
+                &mut keys,
+                &mut warnings,
+                &format!("JSONL line {line_number}"),
+            ) {
+                rows.push(row);
             }
         }
+        let bad_lines = warnings.len();
 
         let headers = if keys.is_empty() { None } else { Some(keys) };
 
@@ -292,7 +294,26 @@ impl JsonlParser {
             headers,
             rows,
             bad_lines,
+            warnings,
         })
+    }
+}
+
+/// One row from a JSON object, or a recorded warning for any other value —
+/// the single place where non-object JSON data is reported, used by both
+/// the JSON and the JSONL parsers.
+fn collect_object_row(
+    value: &Value,
+    keys: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+    label: &str,
+) -> Option<Vec<String>> {
+    match value {
+        Value::Object(obj) => Some(extract_row(obj, keys)),
+        other => {
+            warnings.push(format!("{label}: ignoring non-object value {other}"));
+            None
+        }
     }
 }
 
@@ -300,12 +321,11 @@ fn create_parser(args: &Cli, separator: String) -> Result<DataParser, String> {
     // Validated once here so every format holds the same contract — the CSV
     // parser re-checks defensively at parse time.
     let mut separator_chars = separator.chars();
-    let (Some(c), None) = (separator_chars.next(), separator_chars.next()) else {
-        return Err(format!(
-            "separator must be a single-byte ASCII character, got `{separator}`"
-        ));
+    let valid = match (separator_chars.next(), separator_chars.next()) {
+        (Some(c), None) => c.is_ascii(),
+        _ => false,
     };
-    if !c.is_ascii() {
+    if !valid {
         return Err(format!(
             "separator must be a single-byte ASCII character, got `{separator}`"
         ));
@@ -365,6 +385,9 @@ fn main() -> io::Result<()> {
         e
     })?;
     sanitize_cells(&mut data);
+    for warning in &data.warnings {
+        eprintln!("warning: {warning}");
+    }
 
     if let Some(headers) = data.headers {
         builder = builder.header(headers.iter().map(String::as_str).collect::<Vec<_>>());
@@ -461,6 +484,11 @@ mod tests {
         let data = JsonlParser::parse(Box::new(Cursor::new(input.to_vec()))).unwrap();
         assert_eq!(data.rows.len(), 2);
         assert_eq!(data.bad_lines, 1);
+        assert!(
+            data.warnings.iter().any(|w| w.contains("line 3")),
+            "warnings: {:?}",
+            data.warnings
+        );
     }
 
     // Goal: a parsable JSONL line that is not an object is reported, not
@@ -471,6 +499,32 @@ mod tests {
         let data = JsonlParser::parse(Box::new(Cursor::new(input.to_vec()))).unwrap();
         assert_eq!(data.rows.len(), 2);
         assert_eq!(data.bad_lines, 1);
+        assert!(data.warnings.iter().any(|w| w.contains("JSONL line 2")));
+    }
+
+    // Goal: non-object items inside a JSON array are counted and warned,
+    // not silently dropped.
+    #[test]
+    fn json_array_non_object_items_are_counted() {
+        let data = JsonParser::parse(Box::new(Cursor::new(b"[{\"a\":1},42]".to_vec()))).unwrap();
+        assert_eq!(data.rows.len(), 1);
+        assert_eq!(data.bad_lines, 1);
+        assert!(
+            data.warnings
+                .iter()
+                .any(|w| w.contains("JSON array item: ignoring non-object value 42")),
+            "warnings: {:?}",
+            data.warnings
+        );
+    }
+
+    // Goal: an all-scalar array renders nothing but reports every item.
+    #[test]
+    fn json_all_scalar_array_reports_every_item() {
+        let data = JsonParser::parse(Box::new(Cursor::new(b"[1,2,3]".to_vec()))).unwrap();
+        assert_eq!(data.rows.len(), 0);
+        assert_eq!(data.bad_lines, 3);
+        assert_eq!(data.warnings.len(), 3);
     }
 
     // Goal: a scalar JSON document is an error, not empty output with
@@ -479,6 +533,17 @@ mod tests {
     fn scalar_json_is_an_error() {
         let err = JsonParser::parse(Box::new(Cursor::new(b"5".to_vec()))).unwrap_err();
         assert!(err.to_string().contains("object or an array"));
+    }
+
+    // Goal: the separator contract is validated once for every format, not
+    // only the CSV path.
+    #[test]
+    fn create_parser_rejects_bad_separator_for_all_formats() {
+        for format in ["json", "jsonl", "tsv", "ssv"] {
+            let args = Cli::parse_from(["crabular", "-i", "-", "--format", format, "-S", "ab"]);
+            let err = create_parser(&args, "ab".to_string()).unwrap_err();
+            assert!(err.contains("single-byte ASCII"), "{format}: {err}");
+        }
     }
 
     // Goal: clean JSONL has zero bad lines.
