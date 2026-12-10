@@ -22,7 +22,7 @@ use crate::vertical_alignment::VerticalAlignment;
 ///     .row(["2", "Kata", "87.2"])
 ///     .build();
 /// ```
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct TableBuilder {
     table: Table,
 }
