@@ -1520,14 +1520,14 @@ mod tests {
         table.render_into(&mut buffer).unwrap();
 
         assert!(buffer.capacity() >= original_capacity);
-        assert!(!buffer.is_empty());
+        assert_ne!(buffer, Vec::new());
     }
 
     #[test]
     fn render_single_row() {
         let table = Table::new().row(["a", "b"]);
         let output = table.render();
-        assert!(!output.is_empty());
+        assert_ne!(output, "");
         assert!(output.contains('a'));
         assert!(output.contains('b'));
     }
@@ -1722,7 +1722,7 @@ mod tests {
         table.recalculate_widths();
         let result = table.render_cached();
 
-        assert!(!result.is_empty());
+        assert_ne!(result, "");
     }
 
     #[test]
