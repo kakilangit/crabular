@@ -1,3 +1,5 @@
+use core::cell::RefCell;
+
 use crate::alignment::Alignment;
 use crate::cell::Cell;
 use crate::constraint::WidthConstraint;
@@ -5,7 +7,6 @@ use crate::padding::Padding;
 use crate::row::Row;
 use crate::style::{BorderChars, TableStyle};
 use crate::vertical_alignment::VerticalAlignment;
-use core::cell::RefCell;
 
 pub struct Table {
     rows: Vec<Row>,

@@ -23,6 +23,12 @@ jobs:
           toolchain: 1.93
           components: rustfmt,clippy
 
+      # The build stays on the pin above; only the formatter needs nightly,
+      # pinned by date — the same literal rustfmt.toml's header and the
+      # Makefile's RUSTFMT_TOOLCHAIN carry. Bump all three together, deliberately.
+      - name: Install the pinned nightly rustfmt
+        run: rustup toolchain install nightly-2026-12-04 --profile minimal --component rustfmt
+
       - name: Cache dependencies
         uses: actions/cache@v4
         with:

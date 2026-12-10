@@ -1,21 +1,26 @@
 RUST_VERSION := $(shell grep 'rust-version = ' Cargo.toml | head -1 | sed 's/.*rust-version = "\(.*\)"/\1/')
 
+# rustfmt.toml uses unstable options and needs nightly, pinned by date here, in
+# rustfmt.toml and in the CI workflow. Bump all three together.
+RUSTFMT_TOOLCHAIN := nightly-2026-12-04
+
 .PHONY: install-rust
 install-rust: ## Install Rust toolchain with required components
 	rustup toolchain install $(RUST_VERSION)
 	rustup component add rustfmt clippy --toolchain $(RUST_VERSION)
+	rustup toolchain install $(RUSTFMT_TOOLCHAIN) --profile minimal --component rustfmt
 
 .PHONY: check
 check: ## Run cargo check
 	cargo +$(RUST_VERSION) check --workspace --all-features
 
 .PHONY: fmt
-fmt: ## Format all code
-	cargo +$(RUST_VERSION) fmt
+fmt: ## Format all code (pinned nightly)
+	cargo +$(RUSTFMT_TOOLCHAIN) fmt
 
 .PHONY: fmt-check
 fmt-check: ## Check code formatting
-	cargo +$(RUST_VERSION) fmt --check
+	cargo +$(RUSTFMT_TOOLCHAIN) fmt --check
 
 .PHONY: clippy
 clippy: ## Run clippy lints
