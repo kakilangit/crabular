@@ -121,20 +121,28 @@ For a more fluent experience, use `TableBuilder`:
 ```rust
 use crabular::{TableBuilder, TableStyle, Alignment, WidthConstraint};
 
-let output = TableBuilder::new()
-    .style(TableStyle::Modern)
-    .header(["ID", "Name", "Score"])
-    .constrain(0, WidthConstraint::Fixed(5))
-    .constrain(1, WidthConstraint::Min(15))
-    .align(2, Alignment::Right)
-    .rows([
-        ["1", "Kelana", "95.5"],
-        ["2", "Kata", "87.2"],
-        ["3", "Cherry Blossom", "92.0"],
-    ])
-    .render();
+fn main() -> Result<(), std::io::Error> {
+    let output = TableBuilder::new()
+        .style(TableStyle::Modern)
+        .header(["ID", "Name", "Score"])
+        .constrain(0, WidthConstraint::Fixed(5))
+        .constrain(1, WidthConstraint::Min(15))
+        .align(2, Alignment::Right)
+        .rows([
+            ["1", "Kelana", "95.5"],
+            ["2", "Kata", "87.2"],
+            ["3", "Cherry Blossom", "92.0"],
+        ])
+        .render();
+    println!("{output}");
 
-print!("{output}");  // Or use .print() directly with std feature
+    // Or print straight to stdout — print() returns io::Result, handle it:
+    TableBuilder::new()
+        .header(["ID", "Name"])
+        .row(["1", "Kelana"])
+        .print()?;
+    Ok(())
+}
 ```
 
 ## Truncation
