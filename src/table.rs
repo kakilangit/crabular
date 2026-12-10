@@ -8,6 +8,11 @@ use crate::row::Row;
 use crate::style::{BorderChars, TableStyle};
 use crate::vertical_alignment::VerticalAlignment;
 
+/// Terminal width assumed when distributing proportional widths — the
+/// historical 120-column assumption, now named. It is not the terminal's
+/// real width; callers needing exact widths should use fixed constraints.
+const PROPORTIONAL_BASE_WIDTH: usize = 120;
+
 pub struct Table {
     rows: Vec<Row>,
     headers: Option<Row>,
@@ -696,17 +701,23 @@ impl Table {
     }
 
     fn apply_proportional_constraints(&self, widths: &mut [usize]) {
-        let total_percentage: u8 = self
+        // Sum percentages in u32 with checked_add: a u8 total wrapped on
+        // overflow, letting totals past the `> 100` guard produce wrong
+        // widths (the defect this closes).
+        let total_percentage: u32 = self
             .constraints
             .iter()
             .filter_map(|c| {
                 if let WidthConstraint::Proportional(p) = c {
-                    Some(*p)
+                    Some(u32::from(p.get()))
                 } else {
                     None
                 }
             })
-            .sum();
+            .try_fold(0u32, u32::checked_add)
+            // Unreachable in practice (each term is 1..=100); a theoretical
+            // overflow means "no proportional pass", same as > 100.
+            .unwrap_or(0);
 
         if total_percentage == 0 || total_percentage > 100 {
             return;
@@ -716,8 +727,8 @@ impl Table {
         let spacing = self
             .column_spacing
             .saturating_mul(widths.len().saturating_sub(1));
-        let max_width: usize = 120;
-        let available_width = max_width.saturating_sub(padding * widths.len() + spacing);
+        let available_width =
+            PROPORTIONAL_BASE_WIDTH.saturating_sub(padding * widths.len() + spacing);
 
         let proportional_width = available_width;
         for (i, constraint) in self.constraints.iter().enumerate() {
@@ -729,7 +740,7 @@ impl Table {
                     clippy::integer_division,
                     reason = "floor rounding intended: a column gets its exact percentage share"
                 )]
-                let calculated_width = (proportional_width * usize::from(*percentage)) / 100;
+                let calculated_width = (proportional_width * usize::from(percentage.get())) / 100;
                 *width = (*width).max(calculated_width);
             }
         }
@@ -1281,7 +1292,9 @@ impl Default for Table {
     reason = "tests assert; working code returns errors"
 )]
 mod tests {
-    use crate::{Alignment, Padding, Table, TableStyle, VerticalAlignment, WidthConstraint};
+    use crate::{
+        Alignment, Padding, Percentage, Table, TableStyle, VerticalAlignment, WidthConstraint,
+    };
 
     #[test]
     fn new_is_empty() {
@@ -1777,6 +1790,40 @@ mod tests {
         let rendered = table.render();
         assert!(rendered.contains("日本語テストで..."));
         assert!(rendered.contains("🦀🚀🎉🦀🚀🎉🦀..."));
+    }
+
+    // Goal: percentages summing above 100 are skipped as a whole — no u8
+    // wrap-around. Three times 100 wrapped to 44 in the old u8 sum, passing
+    // the guard and misshaping the widths.
+    #[test]
+    fn proportional_constraints_over_100_are_skipped() {
+        let full = Percentage::new(100).unwrap();
+        let mut constrained = Table::new();
+        constrained.set_headers(["A", "B"]);
+        constrained.add_row(["one", "two"]);
+        constrained.constrain(WidthConstraint::Proportional(full));
+        constrained.constrain(WidthConstraint::Proportional(full));
+        constrained.constrain(WidthConstraint::Proportional(full));
+
+        let mut unconstrained = Table::new();
+        unconstrained.set_headers(["A", "B"]);
+        unconstrained.add_row(["one", "two"]);
+
+        assert_eq!(constrained.render(), unconstrained.render());
+    }
+
+    // Goal: valid proportional constraints still shape the widths.
+    #[test]
+    fn proportional_constraints_under_100_apply() {
+        let half = Percentage::new(50).unwrap();
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["one", "two"]);
+        table.constrain(WidthConstraint::Proportional(half));
+        table.constrain(WidthConstraint::Proportional(half));
+        let rendered = table.render();
+        assert!(rendered.contains("one"));
+        assert!(rendered.contains("two"));
     }
 
     // Table mutators that change render output must keep the width cache

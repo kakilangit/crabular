@@ -13,7 +13,7 @@ pub mod vertical_alignment;
 pub use alignment::Alignment;
 pub use builder::TableBuilder;
 pub use cell::Cell;
-pub use constraint::WidthConstraint;
+pub use constraint::{InvalidPercentage, Percentage, WidthConstraint};
 pub use padding::Padding;
 pub use row::Row;
 pub use style::TableStyle;

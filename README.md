@@ -238,7 +238,7 @@ let _ = TableStyle::Markdown;  // GitHub-flavored markdown tables
 Control column widths with various constraints:
 
 ```rust
-use crabular::{Table, WidthConstraint};
+use crabular::{Percentage, Table, WidthConstraint};
 
 let mut table = Table::new();
 
@@ -251,8 +251,8 @@ table.constrain(WidthConstraint::Min(10));
 // Maximum width (at most N characters, truncates if needed)
 table.constrain(WidthConstraint::Max(30));
 
-// Proportional (percentage of available width)
-table.constrain(WidthConstraint::Proportional(50));
+// Proportional (validated percentage of available width)
+table.constrain(WidthConstraint::Proportional(Percentage::new(50).unwrap()));
 
 // Wrap (word wrap at N characters)
 table.constrain(WidthConstraint::Wrap(25));
