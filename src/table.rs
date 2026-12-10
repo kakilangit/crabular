@@ -253,8 +253,13 @@ impl Table {
             row.push(Cell::new(content, alignment));
         }
 
-        // Extend column alignments to include the new column
-        self.column_alignments.push(alignment);
+        // Record the alignment for the new column only when the per-column
+        // spec is complete. In the sparse state (no align() calls yet) the
+        // added cells already carry the alignment, and pushing here would
+        // land at index 0 and poison the column↔alignment mapping.
+        if self.column_alignments.len() == self.cols() - 1 {
+            self.column_alignments.push(alignment);
+        }
         self.invalidate_cache();
     }
 
@@ -280,9 +285,16 @@ impl Table {
             self.constraints.insert(index, WidthConstraint::Auto);
         }
 
-        // Shift column alignments if needed
-        if index < self.column_alignments.len() {
-            self.column_alignments.insert(index, alignment);
+        // Keep the per-column alignment spec aligned with column indices:
+        // when it is complete, insert at the index (or push for an append
+        // past the end). Sparse spec stays untouched — the inserted cells
+        // carry the alignment themselves.
+        if self.column_alignments.len() == self.cols() - 1 {
+            if index < self.column_alignments.len() {
+                self.column_alignments.insert(index, alignment);
+            } else {
+                self.column_alignments.push(alignment);
+            }
         }
         self.invalidate_cache();
     }
@@ -1480,6 +1492,72 @@ mod tests {
         assert_eq!(table.rows()[0].cells()[1].content(), "zero");
         assert_eq!(table.rows()[1].cells()[1].content(), "first");
         assert_eq!(table.rows()[2].cells()[1].content(), "second");
+    }
+
+    // Goal: add_column records the new column's alignment at the right
+    // index when alignments are fully specified.
+    #[test]
+    fn add_column_alignment_lands_on_the_new_column() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["1", "2"]);
+        table.align(0, Alignment::Left);
+        table.align(1, Alignment::Left);
+        table.add_column(&["C", "3"], Alignment::Center);
+        assert_eq!(
+            table.column_alignments,
+            vec![Alignment::Left, Alignment::Left, Alignment::Center]
+        );
+    }
+
+    // Goal: without prior align() calls the alignment bookkeeping stays
+    // sparse — pushing would land at index 0 and poison the mapping; the
+    // added cells carry the alignment themselves and render honors them via
+    // the cell fallback.
+    #[test]
+    fn add_column_without_alignments_stays_sparse() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["1", "2"]);
+        table.add_column(&["C", "3"], Alignment::Center);
+        assert_eq!(
+            table.column_alignments,
+            Vec::<Alignment>::new(),
+            "alignment bookkeeping must stay sparse"
+        );
+        table.set_constraint(2, WidthConstraint::Fixed(9));
+        assert!(table.render().contains("    C    "));
+    }
+
+    // Goal: insert_column at an index beyond the alignment spec appends the
+    // alignment instead of dropping it.
+    #[test]
+    fn insert_column_appends_alignment_when_out_of_range() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["1", "2"]);
+        table.align(0, Alignment::Left);
+        table.align(1, Alignment::Left);
+        table.insert_column(2, &["C", "3"], Alignment::Center);
+        assert_eq!(
+            table.column_alignments,
+            vec![Alignment::Left, Alignment::Left, Alignment::Center]
+        );
+    }
+
+    // Goal: a mid-table insert shifts the existing alignment spec intact.
+    #[test]
+    fn insert_column_at_index_keeps_alignment_spec() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["1", "2"]);
+        table.align(0, Alignment::Left);
+        table.align(1, Alignment::Left);
+        table.insert_column(1, &["C", "3"], Alignment::Center);
+        assert_eq!(
+            table.column_alignments,
+            vec![Alignment::Left, Alignment::Center, Alignment::Left]
+        );
     }
 
     #[test]
