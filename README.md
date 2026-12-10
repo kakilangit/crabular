@@ -7,7 +7,7 @@
 
 # Crabular
 
-An ASCII table library for Rust for Rust with zero dependencies.
+An ASCII table library for Rust with zero dependencies.
 
 ## Features
 
@@ -160,7 +160,7 @@ Output:
 └─────┴────────────┴───────────────────────┴───────┘
 ```
 
-**Note:** Truncation is applied lazily during row insertion, so there's zero overhead when not used.
+**Note:** Truncation is applied once at insertion time, not at render; nothing runs when it is unset.
 
 ## Table Styles
 
