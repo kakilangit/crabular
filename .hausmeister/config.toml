@@ -1,0 +1,11 @@
+# How an agent may treat this repository. Keys and defaults: core/config.md in the agentic-engineering package.
+[repo]
+tier = "production"
+default-branch = "main"
+push-default-branch = false
+[identity]
+name = "kakilangit"
+email = "dev@rttf.dev"
+[deploy]
+# A tag verifies the version and publishes to crates.io and npm (release.yml).
+trigger = ["tag:v*"]
