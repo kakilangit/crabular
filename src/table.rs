@@ -1,4 +1,5 @@
 use core::cell::RefCell;
+use std::io::Write as _;
 
 use crate::alignment::Alignment;
 use crate::cell::Cell;
@@ -13,6 +14,7 @@ use crate::vertical_alignment::VerticalAlignment;
 /// real width; callers needing exact widths should use fixed constraints.
 const PROPORTIONAL_BASE_WIDTH: usize = 120;
 
+#[derive(Debug, Clone)]
 pub struct Table {
     rows: Vec<Row>,
     headers: Option<Row>,
@@ -72,15 +74,31 @@ impl Table {
         self.invalidate_cache();
     }
 
-    pub fn insert_row<R: Into<Row>>(&mut self, index: usize, row: R) {
+    /// Inserts a row at the specified index.
+    ///
+    /// # Errors
+    /// Returns [`crate::IndexOutOfBounds`] when `index > len()`; insert
+    /// positions may be `0..=len()` (inserting at `len()` appends).
+    pub fn insert_row<R: Into<Row>>(
+        &mut self,
+        index: usize,
+        row: R,
+    ) -> Result<(), crate::IndexOutOfBounds> {
         let row = row.into();
         let row = if let Some(limit) = self.truncate {
             Self::truncate_row(&row, limit)
         } else {
             row
         };
+        if index > self.rows.len() {
+            return Err(crate::IndexOutOfBounds {
+                index,
+                len: self.rows.len(),
+            });
+        }
         self.rows.insert(index, row);
         self.invalidate_cache();
+        Ok(())
     }
 
     pub fn remove_row(&mut self, index: usize) -> Option<Row> {
@@ -268,16 +286,26 @@ impl Table {
     pub fn insert_column(&mut self, index: usize, values: &[&str], alignment: Alignment) {
         let mut value_iter = values.iter();
 
-        // Insert into headers if they exist
+        // Insert into headers if they exist; a headers row shorter than the
+        // index appends the cell (closest available position) instead of
+        // panicking.
         if let Some(ref mut headers) = self.headers {
             let content = value_iter.next().copied().unwrap_or("");
-            headers.insert(index, Cell::new(content, alignment));
+            if headers
+                .insert(index, Cell::new(content, alignment))
+                .is_err()
+            {
+                headers.push(Cell::new(content, alignment));
+            }
         }
 
-        // Insert into each row
+        // Insert into each row; ragged rows shorter than the index append,
+        // same as headers.
         for row in &mut self.rows {
             let content = value_iter.next().copied().unwrap_or("");
-            row.insert(index, Cell::new(content, alignment));
+            if row.insert(index, Cell::new(content, alignment)).is_err() {
+                row.push(Cell::new(content, alignment));
+            }
         }
 
         // Shift constraints if needed
@@ -479,8 +507,14 @@ impl Table {
         new_row
     }
 
-    pub fn print(&self) {
-        print!("{}", self.render());
+    /// Prints the table to stdout.
+    ///
+    /// # Errors
+    /// Returns the underlying [`std::io::Error`] when writing to stdout
+    /// fails (e.g. a closed pipe) instead of panicking with exit code 101.
+    pub fn print(&self) -> std::io::Result<()> {
+        let mut stdout = std::io::stdout().lock();
+        write!(stdout, "{}", self.render())
     }
 
     /// Renders the table into a provided byte buffer, reusing the allocation.
@@ -1374,9 +1408,51 @@ mod tests {
         let mut table = Table::new();
         table.add_row(["a", "1"]);
         table.add_row(["c", "3"]);
-        table.insert_row(1, ["b", "2"]);
+        table.insert_row(1, ["b", "2"]).unwrap();
         assert_eq!(table.len(), 3);
         assert_eq!(table.rows()[1].cells()[0].content(), "b");
+    }
+
+    // Goal: inserting a row past the end reports the bounds instead of
+    // panicking; inserting at exactly len() appends.
+    #[test]
+    fn insert_row_past_end_is_an_error() {
+        let mut table = Table::new();
+        table.add_row(["a"]);
+        let err = table.insert_row(5, ["z"]).unwrap_err();
+        assert_eq!(err.index, 5);
+        assert_eq!(err.len, 1);
+        assert!(table.insert_row(1, ["z"]).is_ok());
+    }
+
+    // Goal: Table offers the standard derives the rest of the API has.
+    #[test]
+    fn table_implements_debug_and_clone() {
+        let mut table = Table::new();
+        table.set_headers(["A", "B"]);
+        table.add_row(["one", "two"]);
+        assert!(format!("{table:?}").contains("Table"));
+        let mut clone = table.clone();
+        assert_eq!(table.render(), clone.render());
+        clone.add_row(["three", "four"]);
+        assert_ne!(table.render(), clone.render());
+    }
+
+    // Goal: print reports io failures as a Result instead of panicking; on a
+    // healthy stdout it succeeds.
+    #[test]
+    fn print_returns_io_result() {
+        let table = Table::new().header(["A"]).row(["1"]);
+        assert!(table.print().is_ok());
+    }
+
+    // Goal: the string enums describe the rejected input instead of `Err(())`.
+    #[test]
+    fn from_str_errors_name_the_input() {
+        let err = "nope"
+            .parse::<Alignment>()
+            .expect_err("unknown variant must error");
+        assert_eq!(err.to_string(), "unknown Alignment variant: `nope`");
     }
 
     #[test]
@@ -2082,7 +2158,9 @@ mod tests {
             ("add_row", Box::new(|t: &mut Table| t.add_row(["z"]))),
             (
                 "insert_row",
-                Box::new(|t: &mut Table| t.insert_row(0, ["z"])),
+                Box::new(|t: &mut Table| {
+                    t.insert_row(0, ["z"]).unwrap();
+                }),
             ),
             (
                 "remove_row",

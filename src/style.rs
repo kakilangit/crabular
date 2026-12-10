@@ -11,7 +11,7 @@ pub enum TableStyle {
 }
 
 impl FromStr for TableStyle {
-    type Err = ();
+    type Err = crate::UnknownVariant;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
@@ -20,7 +20,10 @@ impl FromStr for TableStyle {
             "minimal" => Ok(TableStyle::Minimal),
             "compact" => Ok(TableStyle::Compact),
             "markdown" => Ok(TableStyle::Markdown),
-            _ => Err(()),
+            _ => Err(crate::UnknownVariant {
+                enum_name: "TableStyle",
+                input: s.to_owned(),
+            }),
         }
     }
 }

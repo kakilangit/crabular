@@ -130,8 +130,12 @@ impl TableBuilder {
     }
 
     /// Builds the table and prints it to stdout.
-    pub fn print(self) {
-        self.table.print();
+    ///
+    /// # Errors
+    /// Returns the underlying [`std::io::Error`] when writing to stdout
+    /// fails (e.g. a closed pipe).
+    pub fn print(self) -> std::io::Result<()> {
+        self.table.print()
     }
 }
 

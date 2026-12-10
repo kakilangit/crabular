@@ -11,14 +11,17 @@ pub enum VerticalAlignment {
 }
 
 impl core::str::FromStr for VerticalAlignment {
-    type Err = ();
+    type Err = crate::UnknownVariant;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
             "top" | "t" => Ok(VerticalAlignment::Top),
             "middle" | "m" | "center" => Ok(VerticalAlignment::Middle),
             "bottom" | "b" => Ok(VerticalAlignment::Bottom),
-            _ => Err(()),
+            _ => Err(crate::UnknownVariant {
+                enum_name: "VerticalAlignment",
+                input: s.to_owned(),
+            }),
         }
     }
 }
@@ -73,6 +76,12 @@ mod tests {
         assert_eq!("center".parse(), Ok(VerticalAlignment::Middle));
         assert_eq!("bottom".parse(), Ok(VerticalAlignment::Bottom));
         assert_eq!("b".parse(), Ok(VerticalAlignment::Bottom));
-        assert_eq!("invalid".parse::<VerticalAlignment>(), Err(()));
+        assert_eq!(
+            "invalid".parse::<VerticalAlignment>(),
+            Err(crate::UnknownVariant {
+                enum_name: "VerticalAlignment",
+                input: "invalid".to_owned()
+            })
+        );
     }
 }

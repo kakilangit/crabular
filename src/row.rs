@@ -1,7 +1,7 @@
 use crate::Alignment;
 use crate::cell::Cell;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Row {
     cells: Vec<Cell>,
 }
@@ -31,10 +31,18 @@ impl Row {
 
     /// Inserts a cell at the specified index.
     ///
-    /// # Panics
-    /// Panics if `index > self.len()`.
-    pub fn insert(&mut self, index: usize, cell: Cell) {
+    /// # Errors
+    /// Returns [`crate::IndexOutOfBounds`] when `index > len()`; insert
+    /// positions may be `0..=len()` (inserting at `len()` appends).
+    pub fn insert(&mut self, index: usize, cell: Cell) -> Result<(), crate::IndexOutOfBounds> {
+        if index > self.cells.len() {
+            return Err(crate::IndexOutOfBounds {
+                index,
+                len: self.cells.len(),
+            });
+        }
         self.cells.insert(index, cell);
+        Ok(())
     }
 
     /// Removes and returns the cell at the specified index.
@@ -189,11 +197,22 @@ mod tests {
     #[test]
     fn insert() {
         let mut row: Row = ["a", "c"].into();
-        row.insert(1, Cell::new("b", Alignment::Left));
+        row.insert(1, Cell::new("b", Alignment::Left)).unwrap();
         assert_eq!(row.len(), 3);
         assert_eq!(row.cells()[0].content(), "a");
         assert_eq!(row.cells()[1].content(), "b");
         assert_eq!(row.cells()[2].content(), "c");
+    }
+
+    // Goal: inserting past the end reports the bounds instead of panicking.
+    #[test]
+    fn insert_past_end_is_an_error() {
+        let mut row: Row = ["a"].into();
+        let err = row.insert(5, Cell::new("b", Alignment::Left)).unwrap_err();
+        assert_eq!(err.index, 5);
+        assert_eq!(err.len, 1);
+        // Inserting exactly at the end is the append position.
+        assert!(row.insert(1, Cell::new("b", Alignment::Left)).is_ok());
     }
 
     #[test]

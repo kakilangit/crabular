@@ -7,14 +7,17 @@ pub enum Alignment {
 }
 
 impl core::str::FromStr for Alignment {
-    type Err = ();
+    type Err = crate::UnknownVariant;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
             "left" | "l" => Ok(Alignment::Left),
             "center" | "c" | "middle" => Ok(Alignment::Center),
             "right" | "r" => Ok(Alignment::Right),
-            _ => Err(()),
+            _ => Err(crate::UnknownVariant {
+                enum_name: "Alignment",
+                input: s.to_owned(),
+            }),
         }
     }
 }
@@ -76,6 +79,12 @@ mod tests {
         assert_eq!("middle".parse(), Ok(Alignment::Center));
         assert_eq!("right".parse(), Ok(Alignment::Right));
         assert_eq!("r".parse(), Ok(Alignment::Right));
-        assert_eq!("invalid".parse::<Alignment>(), Err(()));
+        assert_eq!(
+            "invalid".parse::<Alignment>(),
+            Err(crate::UnknownVariant {
+                enum_name: "Alignment",
+                input: "invalid".to_owned()
+            })
+        );
     }
 }
