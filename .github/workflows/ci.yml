@@ -41,6 +41,14 @@ jobs:
       - name: Check formatting
         run: make fmt-check
 
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Supply-chain audit
+        run: make audit
+
       - name: Run clippy
         run: make clippy
 

@@ -4,6 +4,13 @@ RUST_VERSION := $(shell grep 'rust-version = ' Cargo.toml | head -1 | sed 's/.*r
 # rustfmt.toml and in the CI workflow. Bump all three together.
 RUSTFMT_TOOLCHAIN := nightly-2026-12-04
 
+.DEFAULT_GOAL := help
+
+.PHONY: help
+help: ## Show available targets
+	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) \
+		| awk 'BEGIN {FS = ":"}; {desc = $$0; sub(/^.*## /, "", desc); printf "  %-14s %s\n", $$1, desc}'
+
 .PHONY: install-rust
 install-rust: ## Install Rust toolchain with required components
 	rustup toolchain install $(RUST_VERSION)
@@ -46,8 +53,17 @@ examples: ## Run examples
 	@echo "Running crabular-cli with JSONL..."
 	cargo +$(RUST_VERSION) run -p crabular-cli --release -- -i examples/data.jsonl --format jsonl
 
+.PHONY: audit
+audit: ## Run supply-chain checks: cargo-deny and a secret-pattern scan
+	cargo deny check advisories bans licenses sources
+	@if git grep -nIE '(AKIA[0-9A-Z]{16}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]{36}|xox[baprs]-)' -- . ':!Cargo.lock'; then \
+		echo "SECRET-LIKE PATTERN FOUND above; remove it"; exit 1; \
+	else \
+		echo "secret scan: clean"; \
+	fi
+
 .PHONY: ci
-ci: fmt-check clippy test test-doc examples ## Run all CI checks
+ci: fmt-check clippy audit test test-doc examples ## Run all CI checks
 
 .PHONY: clean
 clean: ## Clean build artifacts
