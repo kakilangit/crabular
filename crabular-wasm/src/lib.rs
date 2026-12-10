@@ -116,19 +116,33 @@ impl JsTable {
     }
 
     /// Set cell padding
+    ///
+    /// # Errors
+    /// Returns a message when a value exceeds [`MAX_LAYOUT_VALUE`] — the
+    /// render arithmetic would overflow on wasm32 (usize = u32).
     #[wasm_bindgen(js_name = padding)]
-    pub fn set_padding(&self, left: usize, right: usize) {
+    pub fn set_padding(&self, left: usize, right: usize) -> Result<(), String> {
+        for (which, value) in [("left", left), ("right", right)] {
+            validate_layout_value(value, which)?;
+        }
         let builder = self.builder.take();
         let new_builder = builder.padding(Padding::new(left, right));
         self.builder.replace(new_builder);
+        Ok(())
     }
 
     /// Set column spacing
+    ///
+    /// # Errors
+    /// Returns a message when `spacing` exceeds [`MAX_LAYOUT_VALUE`] — the
+    /// render arithmetic would overflow on wasm32 (usize = u32).
     #[wasm_bindgen(js_name = spacing)]
-    pub fn set_spacing(&self, spacing: usize) {
+    pub fn set_spacing(&self, spacing: usize) -> Result<(), String> {
+        validate_layout_value(spacing, "spacing")?;
         let builder = self.builder.take();
         let new_builder = builder.spacing(spacing);
         self.builder.replace(new_builder);
+        Ok(())
     }
 
     /// Render the table to a string. The builder state is kept: rendering
@@ -341,6 +355,21 @@ fn validate_column(column: usize, cols: usize) -> Result<(), String> {
     }
 }
 
+/// Upper bound for JS-supplied padding and spacing. Terminal layouts need
+/// single digits; the bound exists so the render arithmetic cannot overflow
+/// on wasm32 (usize = u32) and trap the page.
+const MAX_LAYOUT_VALUE: usize = 10_000;
+
+fn validate_layout_value(value: usize, name: &str) -> Result<(), String> {
+    if value <= MAX_LAYOUT_VALUE {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} {value} exceeds the maximum of {MAX_LAYOUT_VALUE}"
+        ))
+    }
+}
+
 /// Copies the JS array's string entries into owned Rust strings.
 ///
 /// The rows are rebuilt with owned `String`s inside the table, so nothing
@@ -411,8 +440,8 @@ mod lifecycle_tests {
     #[test]
     fn render_twice_is_identical() {
         let js_table = JsTable::new();
-        js_table.set_padding(2, 2);
-        js_table.set_spacing(3);
+        js_table.set_padding(2, 2).unwrap();
+        js_table.set_spacing(3).unwrap();
         let first = js_table.render();
         let second = js_table.render();
         assert_eq!(first, second);
@@ -423,7 +452,7 @@ mod lifecycle_tests {
     #[test]
     fn build_table_keeps_builder_usable() {
         let js_table = JsTable::new();
-        js_table.set_padding(2, 2);
+        js_table.set_padding(2, 2).unwrap();
         let object = js_table.build_table();
         let first = js_table.render();
         let object2 = js_table.build_table();
@@ -470,6 +499,23 @@ mod lifecycle_tests {
         assert!(js_table.set_align(0, "right").is_err());
         // The style took effect: render still succeeds.
         assert_eq!(js_table.render(), js_table.render());
+    }
+
+    // Goal: JS-supplied padding and spacing are bounded — unbounded values
+    // overflowed the render arithmetic on wasm32 (usize = u32) and trapped.
+    #[test]
+    fn set_padding_and_spacing_reject_unbounded_values() {
+        let js_table = JsTable::new();
+        let err = js_table
+            .set_padding(3_000_000_000, 3_000_000_000)
+            .unwrap_err();
+        assert!(err.contains("left 3000000000"));
+        let err = js_table.set_padding(1, 3_000_000_000).unwrap_err();
+        assert!(err.contains("right 3000000000"));
+        let err = js_table.set_spacing(3_000_000_000).unwrap_err();
+        assert!(err.contains("spacing 3000000000"));
+        assert!(js_table.set_padding(1, 2).is_ok());
+        assert!(js_table.set_spacing(4).is_ok());
     }
 
     // Goal: the column validator itself is exact about the boundary.
