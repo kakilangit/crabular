@@ -7,7 +7,7 @@
 
 # Crabular
 
-A high-performance ASCII table library for Rust with zero dependencies.
+An ASCII table library for Rust for Rust with zero dependencies.
 
 ## Features
 
@@ -42,8 +42,6 @@ for item in 0..10 {
     stdout().write_all(&buffer)?;
 }
 ```
-
-**Benefits:** 30-50% faster for repeated renders (pagination, filtering UI)
 
 ## Installation
 

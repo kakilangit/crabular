@@ -482,9 +482,12 @@ impl Table {
         self
     }
 
-    /// Truncates every cell added **after** this call to `limit`
-    /// characters (with a `...` suffix); rows already added keep their full
-    /// content. Call this before adding rows.
+    /// Truncates cells added by [`Table::set_headers`], [`Table::add_row`]
+    /// and [`Table::insert_row`] **after** this call to `limit` characters
+    /// (with a `...` suffix); rows already added keep their full content.
+    /// Call this before adding rows. Note: `add_column`/`insert_column`
+    /// cells are currently not truncated — known inconsistency, dated
+    /// 2026-12-10, to be unified with the column API.
     #[must_use]
     pub fn truncate(mut self, limit: usize) -> Self {
         self.truncate = Some(limit);
