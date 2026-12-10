@@ -108,7 +108,13 @@ struct CsvParser {
 
 impl CsvParser {
     fn parse(&mut self, mut reader: Box<dyn Read>) -> io::Result<RowData> {
-        let separator_char = self.separator.chars().next().unwrap_or(',');
+        let mut separator_chars = self.separator.chars();
+        let (Some(separator_char), None) = (separator_chars.next(), separator_chars.next()) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "separator must be a single-byte ASCII character",
+            ));
+        };
         let separator_byte = u8::try_from(separator_char)
             .ok()
             .filter(u8::is_ascii)
@@ -346,5 +352,33 @@ mod tests {
             .unwrap();
         assert_eq!(data.headers, Some(vec!["a".to_string(), "b".to_string()]));
         assert_eq!(data.rows, vec![vec!["1".to_string(), "2".to_string()]]);
+    }
+
+    // Goal: empty and multi-character separators are rejected instead of
+    // silently falling back to ',' or to the first character.
+    #[test]
+    fn empty_separator_is_rejected() {
+        let mut parser = CsvParser {
+            separator: String::new(),
+            no_header: false,
+            skip_header: false,
+        };
+        let err = parser
+            .parse(Box::new(Cursor::new(b"a,b\n1,2\n".to_vec())))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn multi_char_separator_is_rejected() {
+        let mut parser = CsvParser {
+            separator: "ab".to_string(),
+            no_header: false,
+            skip_header: false,
+        };
+        let err = parser
+            .parse(Box::new(Cursor::new(b"a,b\n1,2\n".to_vec())))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 }
