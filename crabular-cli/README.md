@@ -53,7 +53,7 @@ printf "Name,Age,City\nJohn,30,NYC\nJane,25,LA\n" | crabular-cli -i -
 -s, --style <STYLE>       Table style [default: modern]
 -i, --input <INPUT>       Input file (use - for stdin) [required]
 -o, --output <OUTPUT>     Output to file
--S, --separator <SEP>     Field separator [default: auto-detect from format]
+-S, --separator <SEP>     Field separator, single-byte ASCII [default: auto-detect from format]
     --format <FORMAT>     Data format: csv, tsv, ssv, json, jsonl [default: csv]
     --no-header           Treat all rows as data (no header row) [default: false]
     --skip-header         Skip first row, treat remaining as data [default: false]

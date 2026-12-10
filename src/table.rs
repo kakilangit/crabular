@@ -1411,6 +1411,47 @@ mod tests {
         assert_eq!(table.rows()[1].cells()[0].content(), "25");
     }
 
+    // Goal: NaN content sorts deterministically (last, ascending) instead of
+    // feeding `sort_by` a comparator without a total order, which std panics on.
+    #[test]
+    fn sort_num_places_nan_last() {
+        let mut table = Table::new();
+        table.add_row(["3"]);
+        table.add_row(["NaN"]);
+        table.add_row(["1"]);
+        table.sort_num(0);
+        assert_eq!(table.rows()[0].cells()[0].content(), "1");
+        assert_eq!(table.rows()[1].cells()[0].content(), "3");
+        assert_eq!(table.rows()[2].cells()[0].content(), "NaN");
+    }
+
+    // Goal: cells that cannot parse, and rows missing the sort column, key
+    // at 0.0 as documented — they sort before real numbers, stably.
+    #[test]
+    fn sort_num_keys_unparseable_and_missing_at_zero() {
+        let mut table = Table::new();
+        table.add_row(["1", "5"]);
+        table.add_row(["9"]);
+        table.add_row(["2", "abc"]);
+        table.sort_num(1);
+        assert_eq!(table.rows()[0].cells()[0].content(), "9"); // missing column
+        assert_eq!(table.rows()[1].cells()[0].content(), "2"); // unparseable
+        assert_eq!(table.rows()[2].cells()[0].content(), "1"); // 5.0
+    }
+
+    // Goal: sort is stable — equal keys keep their insertion order.
+    #[test]
+    fn sort_num_is_stable_for_equal_keys() {
+        let mut table = Table::new();
+        table.add_row(["2", "first"]);
+        table.add_row(["0", "zero"]);
+        table.add_row(["2", "second"]);
+        table.sort_num(0);
+        assert_eq!(table.rows()[0].cells()[1].content(), "zero");
+        assert_eq!(table.rows()[1].cells()[1].content(), "first");
+        assert_eq!(table.rows()[2].cells()[1].content(), "second");
+    }
+
     #[test]
     fn sort_preserves_headers() {
         let mut table = Table::new();

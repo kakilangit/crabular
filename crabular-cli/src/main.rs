@@ -6,9 +6,12 @@ use clap::{Parser, ValueEnum};
 use crabular::{TableBuilder, TableStyle};
 use serde_json::Value;
 
+/// Convert CSV, TSV, SSV, JSON or JSONL input into a rendered ASCII table.
+///
+/// The field separator (-S) must be a single-byte ASCII character;
+/// multi-byte separators are rejected with an error.
 #[derive(Debug, Parser)]
-#[command(name = "crabular")]
-#[command(author, version, about, long_about = None)]
+#[command(name = "crabular", author, version)]
 struct Cli {
     #[arg(short, long, value_enum, default_value = "modern")]
     style: StyleArg,
@@ -106,12 +109,15 @@ struct CsvParser {
 impl CsvParser {
     fn parse(&mut self, mut reader: Box<dyn Read>) -> io::Result<RowData> {
         let separator_char = self.separator.chars().next().unwrap_or(',');
-        let separator_byte = u8::try_from(separator_char).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "separator must be a single-byte character",
-            )
-        })?;
+        let separator_byte = u8::try_from(separator_char)
+            .ok()
+            .filter(u8::is_ascii)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "separator must be a single-byte ASCII character",
+                )
+            })?;
 
         let mut rdr: csv::Reader<_> = csv::ReaderBuilder::new()
             .has_headers(false)
@@ -300,4 +306,45 @@ fn main() -> io::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "tests assert; working code returns errors"
+)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    // Goal: a multi-byte separator is rejected with InvalidInput instead of
+    // being silently byte-truncated.
+    #[test]
+    fn multi_byte_separator_is_rejected() {
+        let mut parser = CsvParser {
+            separator: "\u{00a7}".to_string(),
+            no_header: false,
+            skip_header: false,
+        };
+        let err = parser
+            .parse(Box::new(Cursor::new(b"a;b\n1;2\n".to_vec())))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    // Goal: a single-byte separator still parses headers and rows.
+    #[test]
+    fn single_byte_separator_parses() {
+        let mut parser = CsvParser {
+            separator: ";".to_string(),
+            no_header: false,
+            skip_header: false,
+        };
+        let data = parser
+            .parse(Box::new(Cursor::new(b"a;b\n1;2\n".to_vec())))
+            .unwrap();
+        assert_eq!(data.headers, Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(data.rows, vec![vec!["1".to_string(), "2".to_string()]]);
+    }
 }

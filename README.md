@@ -422,7 +422,7 @@ crabular-cli -s markdown -i data.csv
 | `-o, --output <FILE>` | Output file path |
 | `-s, --style <STYLE>` | Table style: classic, modern, minimal, compact, markdown |
 | `--format <FORMAT>` | Input format: csv, tsv, ssv, json, jsonl |
-| `-S, --separator <CHAR>` | Field separator (default: auto-detect) |
+| `-S, --separator <CHAR>` | Field separator, single-byte ASCII (default: auto-detect) |
 | `--truncate N` | Truncate cell content to N characters with "..." suffix |
 | `--no-header` | Treat all rows as data (no header row) |
 | `--skip-header` | Skip first row, treat remaining as data |
