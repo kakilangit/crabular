@@ -1826,7 +1826,9 @@ mod tests {
         assert!(rendered.contains("two"));
     }
 
-    // Mutators covered by the render_cached_matches_render_after_* tests.
+    // Mutators covered by the render_cached_matches_render_after_* tests
+    // (recalculate_widths has its own named test that asserts cache
+    // freshness).
     const CACHE_ACCOUNTED: &[&str] = &[
         "add_column",
         "add_row",
@@ -1872,6 +1874,50 @@ mod tests {
         ("valign", "pads lines vertically; widths unchanged"),
     ];
 
+    // Collects the names of `pub fn ...(&mut self` items from `source`.
+    // Comments are stripped first, then wrapped signature lines are joined,
+    // so rustfmt-broken lines cannot escape the scan.
+    fn table_mutators_in(source: &str) -> Vec<String> {
+        let code: String = source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut names = Vec::new();
+        let mut search = 0;
+        while let Some(rel) = code[search..].find("pub fn ") {
+            let rest = &code[search + rel + "pub fn ".len()..];
+            let Some(open) = rest.find('(') else {
+                break;
+            };
+            let Some(close) = rest.find(')') else {
+                break;
+            };
+            let name = rest[..open].split('<').next().unwrap_or("").trim();
+            let params = &rest[open..=close];
+            if !name.is_empty() && params.contains("&mut self") {
+                names.push(name.to_string());
+            }
+            search += rel + "pub fn ".len() + close + 1;
+        }
+        names
+    }
+
+    // Goal: the scan skips its own comment mentions and still catches a
+    // rustfmt-wrapped signature — the escape that a line-based parse had.
+    #[test]
+    fn mutator_scan_skips_comments_and_catches_wrapped_signatures() {
+        let fixture = concat!(
+            "// every `pub fn ...(&mut self` mention in a comment is ignored\n",
+            "pub struct X;\n",
+            "impl X {\n",
+            "    pub fn set_cell(\n",
+            "        &mut self,\n",
+            "    ) {}\n",
+        );
+        assert_eq!(table_mutators_in(fixture), vec!["set_cell".to_string()]);
+    }
+
     // Goal: the stale-width invariant is checked, not remembered. Every
     // `pub fn ...(&mut self` on Table must be either covered by the two
     // render_cached_matches_render_after_* tests (which call
@@ -1879,23 +1925,13 @@ mod tests {
     #[test]
     fn every_table_mutator_is_cache_accounted_for() {
         let source = include_str!("table.rs");
-        let mut parsed: Vec<&str> = source
-            .lines()
-            .filter_map(|line| {
-                let rest = line.trim().strip_prefix("pub fn ")?;
-                if !rest.contains("(&mut self") {
-                    return None;
-                }
-                let name = rest.split('(').next()?;
-                let name = name.split('<').next()?;
-                Some(name.trim())
-            })
-            .collect();
-        parsed.sort_unstable();
-        parsed.dedup();
+        // Only the implementation is scanned: the tests module mentions
+        // `pub fn` in comments and fixtures.
+        let impl_source = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let parsed = table_mutators_in(impl_source);
 
         for name in &parsed {
-            let accounted = CACHE_ACCOUNTED.contains(name);
+            let accounted = CACHE_ACCOUNTED.iter().any(|n| n == name);
             let neutral = WIDTH_NEUTRAL.iter().any(|(n, _)| n == name);
             assert!(
                 accounted || neutral,
@@ -1907,13 +1943,13 @@ mod tests {
         // Reverse direction: the lists stay honest about what exists.
         for name in CACHE_ACCOUNTED {
             assert!(
-                parsed.contains(name),
+                parsed.iter().any(|n| n == name),
                 "CACHE_ACCOUNTED lists `{name}`, which is no longer a Table mutator"
             );
         }
         for (name, _) in WIDTH_NEUTRAL {
             assert!(
-                parsed.contains(name),
+                parsed.iter().any(|n| n == name),
                 "WIDTH_NEUTRAL lists `{name}`, which is no longer a Table mutator"
             );
         }
@@ -2054,6 +2090,8 @@ mod tests {
         assert_eq!(result, "test");
     }
 
+    // Goal: render_cached reflects changes made after the cache warmed up:
+    // recalculate_widths must serve fresh widths, not stale ones.
     #[test]
     fn recalculate_widths_forces_recalculation() {
         let mut table = Table::new().header(["A"]).row(["1"]);
@@ -2061,9 +2099,7 @@ mod tests {
         let _cached = table.render_cached();
 
         table.recalculate_widths();
-        let result = table.render_cached();
-
-        assert_ne!(result, "");
+        assert_eq!(table.render_cached(), table.render());
     }
 
     #[test]
