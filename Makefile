@@ -56,11 +56,15 @@ examples: ## Run examples
 .PHONY: audit
 audit: ## Run supply-chain checks: cargo-deny and a secret-pattern scan
 	cargo deny check advisories bans licenses sources
-	@if git grep -nIE '(AKIA[0-9A-Z]{16}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]{36}|xox[baprs]-)' -- . ':!Cargo.lock'; then \
-		echo "SECRET-LIKE PATTERN FOUND above; remove it"; exit 1; \
-	else \
-		echo "secret scan: clean"; \
-	fi
+	@out=$$(git grep -nIE '(AKIA[0-9A-Z]{16}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]{36}|xox[baprs]-)' -- . ':!Cargo.lock'); \
+		status=$$?; \
+		if [ $$status -eq 0 ]; then \
+			echo "SECRET-LIKE PATTERN FOUND:"; echo "$$out"; exit 1; \
+		elif [ $$status -eq 1 ]; then \
+			echo "secret scan: clean"; \
+		else \
+			echo "secret scan: git grep failed (exit $$status)"; exit 1; \
+		fi
 
 .PHONY: ci
 ci: fmt-check clippy audit test test-doc examples ## Run all CI checks
