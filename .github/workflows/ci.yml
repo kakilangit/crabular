@@ -15,14 +15,9 @@ jobs:
     name: Rust
     uses: kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml@v0.5.1
     with:
-      # One matrix entry per platform; every step runs under bash, so the same
-      # commands hold on Windows too.
-      runners: |
-        [
-          {"name": "linux",   "labels": ["ubuntu-latest"]},
-          {"name": "macos",   "labels": ["macos-latest"]},
-          {"name": "windows", "labels": ["windows-latest"]}
-        ]
+      # spaeti can run this gate on several platforms; crabular targets Linux
+      # amd64 only, so it asks for exactly that one.
+      runners: '[{"name": "linux-amd64", "labels": ["ubuntu-latest"]}]'
       toolchain: "1.100"
       rustfmt-nightly: "nightly-2026-12-04" # the same literal the Makefile and rustfmt.toml carry
       # This workspace ships a binary (crabular-cli): Cargo.lock is committed

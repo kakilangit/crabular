@@ -25,7 +25,10 @@ jobs:
       toolchain: "1.100"
       rustfmt-nightly: "nightly-2026-12-04"
       packages: "crabular crabular-cli"
-      crates-environment: "CARGO_REGISTRY_TOKEN" # matches the crates.io Trusted Publisher config
+      # A real environment name, not the secret's name: it groups the
+      # deployments on the Environments page and must match the environment
+      # in the crates.io Trusted Publisher config for BOTH crates.
+      crates-environment: "release"
       npm-package: "crabular"
       npm-crate-path: "crabular-wasm"
       crate-kind: "binary" # Cargo.lock is committed; the release builds --locked
