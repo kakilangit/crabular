@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0](https://github.com/kakilangit/crabular/compare/v0.7.0...v0.8.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** Table::spacing is now Table::set_spacing (a &mut self setter should not read like a getter). TableBuilder::spacing and the wasm set_spacing keep their names.
+* **cli:** --separator is now optional (absent = format default, so a literal comma is a real separator); invalid JSON exits 2 with the serde position instead of rendering an 'Invalid JSON format' table; unparsable JSONL lines warn with their line number and exit 2 after rendering the good lines; control characters and newlines in cells are escaped or stripped.
+* **wasm:** wasm exports return Result<_, String> — set_style/set_align/set_valign and createTable/renderRows throw on unknown styles, column-taking methods throw on out-of-range indices, and JsTable::render/build_table no longer reset the builder.
+* **api:** Table::print and TableBuilder::print return io::Result<()>; Table::insert_row and Row::insert return Result<(), IndexOutOfBounds> instead of panicking past the end; the string enums' FromStr::Err is UnknownVariant instead of (); Table, Row and Cell gained Debug, Table and Row gained Clone (Cell had Clone).
+* **table:** WidthConstraint::Proportional now holds Percentage (1..=100); construct via Percentage::new(n)? instead of a bare u8.
+
+### Bug Fixes
+
+* **api:** consistent alignment spec, colspan-preserving truncate, panic-free print and insert ([#30](https://github.com/kakilangit/crabular/issues/30)) ([867848d](https://github.com/kakilangit/crabular/commit/867848d7a96c368074f40d445ff6f6b7c0db0020))
+* **api:** rename Table::spacing to set_spacing, remove unbacked performance claims ([#33](https://github.com/kakilangit/crabular/issues/33)) ([d942fa8](https://github.com/kakilangit/crabular/commit/d942fa89754ab295fa13d09c841f6ac3242916b7))
+* **cli:** report parse failures with exit code 2, escape control characters ([#32](https://github.com/kakilangit/crabular/issues/32)) ([4d1f4eb](https://github.com/kakilangit/crabular/commit/4d1f4eb57497d18cf76529bb7389693435490f5e))
+* **lint:** house lint baseline, reject non-byte separators, total-order numeric sort ([#27](https://github.com/kakilangit/crabular/issues/27)) ([a8756e9](https://github.com/kakilangit/crabular/commit/a8756e9e0ed965f335f20e22f7954ac5eae44cb9))
+* **table:** char-boundary truncate, fresh width cache, validated percentage constraints ([#29](https://github.com/kakilangit/crabular/issues/29)) ([618c868](https://github.com/kakilangit/crabular/commit/618c8681a6b053355680a04ff8bc1f6d0f5bbe87))
+* **wasm:** own JS strings, non-destructive render/build, validated columns and styles ([#31](https://github.com/kakilangit/crabular/issues/31)) ([dd3daf7](https://github.com/kakilangit/crabular/commit/dd3daf7c12cffe2ab6710dc02f968f8bf46a4216))
+
 ## [0.7.0] - 2026-02-05
 
 ### Changed
