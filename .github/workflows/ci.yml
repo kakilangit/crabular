@@ -1,8 +1,8 @@
 name: "CI"
 
-# The real workflow lives in spaeti (kakilangit/spaeti/.github/workflows/rust-ci.yml);
-# this file is the thin consumer. Pinned to spaeti's main branch on purpose —
-# it is first-party, so updates propagate without touching every repository.
+# The real workflow lives in spaeti
+# (kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml); this file is the
+# thin consumer. Pinned to an exact release tag: bumping it is deliberate.
 on:
   push:
     branches: [main]
@@ -12,8 +12,11 @@ on:
 jobs:
   ci:
     name: Rust Lint & Test
-    uses: kakilangit/spaeti/.github/workflows/rust-ci.yml@main
+    uses: kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml@v0.1.0
     with:
       toolchain: "1.100"
       rustfmt-nightly: "nightly-2026-12-04" # the same literal the Makefile and rustfmt.toml carry
+      clippy-features: "default" # crabular has no features yet; never --all-features
+      test-feature-sets: '["default"]'
+      examples: "table"
     secrets: inherit
