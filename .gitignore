@@ -24,6 +24,7 @@ target
 # Added by cargo
 
 /target
-Cargo.lock
+# Cargo.lock is committed: this workspace ships a binary (crabular-cli),
+# so a release builds the exact dependency set it was tested with.
 
 docs/
