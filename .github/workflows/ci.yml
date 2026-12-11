@@ -13,7 +13,7 @@ on:
 jobs:
   ci:
     name: Rust
-    uses: kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml@v0.6.0
+    uses: kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml@v0.7.0
     with:
       # spaeti can run this gate on several platforms; crabular targets Linux
       # amd64 only, so it asks for exactly that one.

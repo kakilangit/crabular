@@ -20,7 +20,7 @@ permissions:
 jobs:
   release:
     name: Release
-    uses: kakilangit/spaeti/.github/workflows/reusable-rust-release.yml@v0.6.0
+    uses: kakilangit/spaeti/.github/workflows/reusable-rust-release.yml@v0.7.0
     with:
       toolchain: "1.100"
       rustfmt-nightly: "nightly-2026-12-04"
@@ -32,6 +32,7 @@ jobs:
       npm-package: "crabular"
       npm-crate-path: "crabular-wasm"
       npm-auth: "oidc" # npm Trusted Publishing: no token, provenance automatic
+      npm-environment: "release" # same environment as on npmjs.com
       crate-kind: "binary" # Cargo.lock is committed; the release builds --locked
       clippy-features: "default"
       test-feature-sets: '["default"]'
