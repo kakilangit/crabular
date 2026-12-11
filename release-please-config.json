@@ -8,7 +8,22 @@
       "extra-files": [
         "Cargo.toml",
         "crabular-cli/Cargo.toml",
-        "crabular-wasm/Cargo.toml"
+        "crabular-wasm/Cargo.toml",
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name=='crabular')].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name=='crabular-cli')].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name=='crabular-wasm')].version"
+        }
       ]
     }
   }
