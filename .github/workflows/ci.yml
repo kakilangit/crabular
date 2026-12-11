@@ -3,6 +3,7 @@ name: "CI"
 # The real workflow lives in spaeti
 # (kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml); this file is the
 # thin consumer. Pinned to an exact release tag: bumping it is deliberate.
+
 on:
   push:
     branches: [main]
@@ -11,11 +12,22 @@ on:
 
 jobs:
   ci:
-    name: Rust Lint & Test
-    uses: kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml@v0.2.0
+    name: Rust
+    uses: kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml@v0.5.0
     with:
+      # One matrix entry per platform; every step runs under bash, so the same
+      # commands hold on Windows too.
+      runners: |
+        [
+          {"name": "linux",   "labels": ["ubuntu-latest"]},
+          {"name": "macos",   "labels": ["macos-latest"]},
+          {"name": "windows", "labels": ["windows-latest"]}
+        ]
       toolchain: "1.100"
       rustfmt-nightly: "nightly-2026-12-04" # the same literal the Makefile and rustfmt.toml carry
+      # This workspace ships a binary (crabular-cli): Cargo.lock is committed
+      # and every cargo command builds --locked.
+      crate-kind: "binary"
       clippy-features: "default" # crabular has no features yet; never --all-features
       test-feature-sets: '["default"]'
       examples: "table"

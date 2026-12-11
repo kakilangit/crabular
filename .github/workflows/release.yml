@@ -20,7 +20,7 @@ permissions:
 jobs:
   release:
     name: Release
-    uses: kakilangit/spaeti/.github/workflows/reusable-rust-release.yml@v0.2.0
+    uses: kakilangit/spaeti/.github/workflows/reusable-rust-release.yml@v0.5.0
     with:
       toolchain: "1.100"
       rustfmt-nightly: "nightly-2026-12-04"
@@ -28,6 +28,7 @@ jobs:
       crates-environment: "CARGO_REGISTRY_TOKEN" # matches the crates.io Trusted Publisher config
       npm-package: "crabular"
       npm-crate-path: "crabular-wasm"
+      crate-kind: "binary" # Cargo.lock is committed; the release builds --locked
       clippy-features: "default"
       test-feature-sets: '["default"]'
     secrets: inherit # NPM_TOKEN
