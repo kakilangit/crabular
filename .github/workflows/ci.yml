@@ -12,7 +12,7 @@ on:
 jobs:
   ci:
     name: Rust Lint & Test
-    uses: kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml@v0.2.0
+    uses: kakilangit/spaeti/.github/workflows/reusable-rust-ci.yml@v0.3.0
     with:
       toolchain: "1.100"
       rustfmt-nightly: "nightly-2026-12-04" # the same literal the Makefile and rustfmt.toml carry
