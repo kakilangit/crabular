@@ -20,7 +20,7 @@ permissions:
 jobs:
   release:
     name: Release
-    uses: kakilangit/spaeti/.github/workflows/reusable-rust-release.yml@v0.5.1
+    uses: kakilangit/spaeti/.github/workflows/reusable-rust-release.yml@v0.5.2
     with:
       toolchain: "1.100"
       rustfmt-nightly: "nightly-2026-12-04"
