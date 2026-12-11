@@ -97,6 +97,11 @@ jobs:
         with:
           tool: cargo-deny
 
+      # make ci's fmt-check needs the pinned nightly with rustfmt; rustup's
+      # auto-install would fetch it without the component and fail.
+      - name: Install the pinned nightly rustfmt
+        run: rustup toolchain install nightly-2026-12-04 --profile minimal --component rustfmt
+
       - name: Run CI checks
         run: make ci
 
